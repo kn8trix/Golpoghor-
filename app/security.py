@@ -148,7 +148,8 @@ def validate_image_url(url: str) -> str:
 # preceded by other boxes such as `free`, `skip`, `wide`, `uuid` or `moov`,
 # so the ftyp box is not always at byte 4.
 _ISOBMFF_EXTENSIONS = {".mp4", ".m4v", ".m4a", ".mov", ".3gp", ".3g2"}
-_ISOBMFF_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid"}
+_ISOBMFF_PROOF_BOXES = {b"ftyp", b"moov"}
+_ISOBMFF_NAVIGABLE_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid"}
 
 _EBML_EXTENSIONS = {".webm", ".mkv"}
 _RIFF_EXTENSIONS = {".avi": b"AVI ", ".wav": b"WAVE"}
@@ -174,8 +175,10 @@ def _looks_like_isobmff(header: bytes) -> bool:
                 return False
             size = int.from_bytes(header[offset + 8:offset + 16], "big")
             header_size = 16
-        if box in _ISOBMFF_BOXES:
+        if box in _ISOBMFF_PROOF_BOXES:
             return True
+        if box not in _ISOBMFF_NAVIGABLE_BOXES:
+            return False
         if size < header_size or size == 0:
             return False
         offset += size

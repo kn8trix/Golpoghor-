@@ -172,9 +172,10 @@
                     <div class="source-input" id="uploadInput" style="display:none;">
                         <div class="file-drop-sm" id="fileDropRoom">
                             <span>Drop file or <label for="roomFileInput" class="link">browse</label></span>
-                            <input type="file" id="roomFileInput" accept="video/*,audio/*,.mkv,.avi,.ts,.m2ts,.vob" hidden>
+                            <input type="file" id="roomFileInput" accept=".mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv,.flv,.mpg,.mpeg,.vob,.ts,.mts,.m2ts,.3gp,.3g2,.ogv,.ogm,.mp3,.m4a,.aac,.flac,.wav,.aiff,.aif,.ogg,.oga,.opus,.mka,.m3u8,.mpd,.m4s" hidden>
                         </div>
                         <div class="upload-progress" id="uploadProgress" style="display:none;">
+                            <span class="upload-label" id="uploadLabel">Uploading…</span>
                             <div class="upload-bar"><div class="upload-bar-fill" id="uploadBarFill"></div></div>
                             <span id="uploadPercent">0%</span>
                         </div>

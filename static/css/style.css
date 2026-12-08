@@ -988,11 +988,15 @@ input:focus, select:focus {
 .upload-progress {
     display: flex; align-items: center; gap: .5rem; margin-top: .5rem;
 }
+.upload-label {
+    font-size: .7rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em;
+    min-width: 5.5rem; text-align: right;
+}
 .upload-bar {
-    flex: 1; height: 6px; background: var(--surface); border-radius: 3px; overflow: hidden;
+    flex: 1; height: 8px; background: var(--surface); border-radius: 4px; overflow: hidden;
 }
 .upload-bar-fill {
-    height: 100%; width: 0%; background: var(--primary); transition: width .3s;
+    height: 100%; width: 0%; background: linear-gradient(90deg, var(--primary), var(--accent)); border-radius: 4px; transition: width .15s ease-out;
 }
 
 /* ============================================

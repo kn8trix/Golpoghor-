@@ -988,6 +988,7 @@
 
     async function uploadFile(file) {
         uploadProgress.style.display = "";
+        uploadLabel.textContent = "Uploading…";
         uploadBarFill.style.width = "0%";
         uploadPercent.textContent = "0%";
 
@@ -1003,10 +1004,16 @@
                 const pct = Math.round((e.loaded / e.total) * 100);
                 uploadBarFill.style.width = pct + "%";
                 uploadPercent.textContent = pct + "%";
+                uploadLabel.textContent = "Uploading… " + pct + "%";
             }
         };
         xhr.onload = () => {
-            uploadProgress.style.display = "none";
+            if (xhr.status === 200) {
+                uploadLabel.textContent = "Complete!";
+                uploadBarFill.style.width = "100%";
+                uploadPercent.textContent = "100%";
+            }
+            setTimeout(() => { uploadProgress.style.display = "none"; }, 600);
             if (xhr.status === 200) {
                 const data = JSON.parse(xhr.responseText);
                 loadVideo(data.video_url, "file");
@@ -1020,6 +1027,7 @@
                     toast("Upload failed", "error");
                 }
             }
+            setTimeout(() => { uploadProgress.style.display = "none"; }, 600);
         };
         xhr.onerror = () => {
             uploadProgress.style.display = "none";
