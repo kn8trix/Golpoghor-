@@ -81,6 +81,9 @@ Golpoghor/
 ### Prerequisites
 
 - Python 3.10+
+- **FFmpeg** (`ffmpeg` + `ffprobe` on PATH) — required to transcode uploads that the
+  browser cannot play natively (MKV, AVI, WMV, FLV, MP3, FLAC, …). Without it those
+  files upload and download fine but will not play. `sudo apt install ffmpeg`.
 
 ### Installation
 

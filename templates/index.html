@@ -54,7 +54,7 @@
     <script src="/static/js/theme.js"></script>
 </head>
 <body>
-    <script src="/static/js/particles.js?v=5" defer></script>
+    <script src="/static/js/particles.js?v=6" defer></script>
     <div class="app" id="appMain">
         <!-- Hero Section -->
         <header class="hero">
@@ -129,9 +129,9 @@
                             </div>
                         </div>
                         <div class="form-group source-panel" id="urlPanel">
-                            <label for="videoUrl" class="help-wrap">Video URL<span class="help-icon">?<span class="help-tip">Paste a direct link to a video file (.mp4, .webm, .mkv, .m3u8)</span></span></label>
+                            <label for="videoUrl" class="help-wrap">Video URL<span class="help-icon">?<span class="help-tip">Paste a direct link to a video or audio file (.mp4, .mkv, .mp3, .m3u8)</span></span></label>
                             <input type="url" id="videoUrl" placeholder="https://example.com/video.mp4">
-                            <span class="hint">Direct link to a video file (.mp4, .webm, .mkv, .m3u8)</span>
+                            <span class="hint">Direct link to a video or audio file (.mp4, .mkv, .mp3, .m3u8)</span>
                         </div>
                         <div class="form-group source-panel" id="filePanel" style="display: none;">
                             <label for="videoFile" class="help-wrap">Upload Video<span class="help-icon">?<span class="help-tip">Upload a video file from your device — it will be transcoded for streaming</span></span></label>
@@ -142,8 +142,8 @@
                                     <line x1="12" y1="3" x2="12" y2="15"></line>
                                 </svg>
                                 <p>Drop file here or <span class="link">browse</span></p>
-                                <span class="hint">MP4, WebM, MKV — up to 15 GB</span>
-                                <input type="file" id="videoFile" accept="video/*,.mkv" hidden>
+                                <span class="hint">Any video or audio file — up to 15 GB</span>
+                                <input type="file" id="videoFile" accept="video/*,audio/*,.mkv,.avi,.ts,.m2ts,.vob" hidden>
                             </div>
                             <div id="fileInfo" class="file-info" style="display:none;"></div>
                         </div>
@@ -282,7 +282,7 @@
                 </details>
                 <details class="faq-item">
                     <summary>What video formats are supported?</summary>
-                    <p>You can use direct links to MP4, WebM, MKV, and M3U8 (HLS) files. YouTube links are also supported. If you upload a file, Golpoghor transcodes it into HLS for adaptive streaming.</p>
+                    <p>Direct links to any video or audio file work — MP4, MKV, WebM, MP3, FLAC and more — as do M3U8 (HLS) streams and YouTube links. Uploads are transcoded to HLS with FFmpeg, so formats your browser cannot play natively still work.</p>
                 </details>
                 <details class="faq-item">
                     <summary>How many people can join a room?</summary>
@@ -369,6 +369,6 @@
 
     <!-- non issue here -->
     <script>window.__isAuthenticated = {{ 'true' if user else 'false' }};</script>
-    <script src="/static/js/home.js?v=5"></script>
+    <script src="/static/js/home.js?v=6"></script>
 </body>
 </html>

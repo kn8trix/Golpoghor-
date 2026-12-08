@@ -82,6 +82,58 @@ def start_transcode(
     _tasks[filename] = task
 
 
+async def _transcode_audio(
+    source: Path,
+    hls_dir: Path,
+    filename: str,
+) -> Optional[str]:
+    """Transcode an audio-only file to a single HLS rendition."""
+    if hls_dir.exists():
+        shutil.rmtree(hls_dir, ignore_errors=True)
+    hls_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        "ffmpeg", "-hide_banner", "-y",
+        "-i", str(source),
+        "-vn",
+        "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+        "-f", "hls",
+        "-hls_time", "6",
+        "-hls_playlist_type", "vod",
+        "-hls_flags", "independent_segments",
+        "-hls_segment_filename", str(hls_dir / "a_%03d.ts"),
+        str(hls_dir / "audio.m3u8"),
+    ]
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            err = stderr.decode(errors="replace")[-500:]
+            log.error("FFmpeg audio transcode failed for %s: %s", filename, err)
+            _jobs[filename] = {"status": "error", "error": err}
+            return None
+    except asyncio.CancelledError:
+        _jobs.pop(filename, None)
+        shutil.rmtree(hls_dir, ignore_errors=True)
+        return None
+    except FileNotFoundError:
+        _jobs[filename] = {
+            "status": "error",
+            "error": "FFmpeg not found. Install FFmpeg to enable audio streaming.",
+        }
+        return None
+    except Exception as e:
+        _jobs[filename] = {"status": "error", "error": str(e)}
+        return None
+
+    return f"/media/{hls_dir.name}/audio.m3u8"
+
+
 async def _transcode(
     filename: str,
     room_code: str,
@@ -99,11 +151,32 @@ async def _transcode(
 
     # ---- probe ----
     info = await _probe(source)
-    if not info or info["height"] == 0:
+    if not info:
         _jobs[filename] = {
             "status": "error",
-            "error": "Could not read video info. Is FFmpeg installed?",
+            "error": "Could not read media info. Is FFmpeg installed?",
         }
+        return
+
+    # ---- audio-only upload (mp3/flac/wav/...) ----
+    if info["height"] == 0:
+        if not info["has_audio"]:
+            _jobs[filename] = {
+                "status": "error",
+                "error": "No audio or video stream found in this file.",
+            }
+            return
+        hls_url = await _transcode_audio(source, hls_dir, filename)
+        if hls_url is None:
+            return
+        _jobs[filename] = {"status": "complete", "hls_url": hls_url}
+        _tasks.pop(filename, None)
+        log.info("Audio HLS ready for %s -> %s", filename, hls_url)
+        if notify:
+            try:
+                await notify(hls_url, room_code)
+            except Exception as e:
+                log.error("Notify callback error: %s", e)
         return
 
     src_h = info["height"]

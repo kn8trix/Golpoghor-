@@ -4,13 +4,24 @@ import math
 import re
 from urllib.parse import urlparse, parse_qs
 
-# Allowed video file extensions for upload
-ALLOWED_UPLOAD_EXTENSIONS = {".mp4", ".webm", ".mkv", ".avi", ".mov"}
+# Video containers that are accepted for upload.
+VIDEO_EXTENSIONS = {
+    ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".flv",
+    ".mpg", ".mpeg", ".vob", ".ts", ".mts", ".m2ts", ".3gp", ".3g2",
+    ".ogv", ".ogm",
+}
+
+# Audio containers that are accepted for upload.
+AUDIO_EXTENSIONS = {
+    ".mp3", ".m4a", ".aac", ".flac", ".wav", ".aiff", ".aif",
+    ".ogg", ".oga", ".opus", ".mka",
+}
+
+ALLOWED_UPLOAD_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 
 # Allowed video URL path extensions (whitelist approach)
-ALLOWED_VIDEO_EXTENSIONS = {
-    ".mp4", ".webm", ".mkv", ".avi", ".mov",
-    ".m3u8", ".mpd", ".ts", ".m4s", ".ogg", ".ogv",
+ALLOWED_VIDEO_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS | {
+    ".m3u8", ".mpd", ".m4s",
 }
 
 # YouTube hostnames
@@ -133,21 +144,93 @@ def validate_image_url(url: str) -> str:
         return ""
 
 
+# ISO base media file format (.mp4/.mov/.m4a/...). These may legally be
+# preceded by other boxes such as `free`, `skip`, `wide`, `uuid` or `moov`,
+# so the ftyp box is not always at byte 4.
+_ISOBMFF_EXTENSIONS = {".mp4", ".m4v", ".m4a", ".mov", ".3gp", ".3g2"}
+_ISOBMFF_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid"}
+
+_EBML_EXTENSIONS = {".webm", ".mkv"}
+_RIFF_EXTENSIONS = {".avi": b"AVI ", ".wav": b"WAVE"}
+_OGG_EXTENSIONS = {".ogg", ".oga", ".ogv", ".ogm", ".opus"}
+_MPEG_PS_EXTENSIONS = {".mpg", ".mpeg", ".vob"}
+_TS_EXTENSIONS = {".ts", ".mts", ".m2ts"}
+
+
+def _looks_like_isobmff(header: bytes) -> bool:
+    """Walk the leading ISO-BMFF boxes looking for a known one."""
+    limit = min(len(header), 4096)
+    offset = 0
+    for _ in range(12):
+        if offset + 8 > limit:
+            return False
+        size = int.from_bytes(header[offset:offset + 4], "big")
+        box = header[offset + 4:offset + 8]
+        if box == b"ftyp":
+            return True
+        header_size = 8
+        if size == 1:  # 64-bit extended size follows the box type
+            if offset + 16 > limit:
+                return False
+            size = int.from_bytes(header[offset + 8:offset + 16], "big")
+            header_size = 16
+        if box in _ISOBMFF_BOXES:
+            return True
+        if size < header_size or size == 0:
+            return False
+        offset += size
+    return False
+
+
 def validate_magic_bytes(header: bytes, extension: str) -> bool:
-    """Validate that file magic bytes match the expected video format."""
+    """Check that the file's leading bytes match the container for *extension*."""
     if not header or len(header) < 12:
         return False
 
     ext = extension.lower()
 
-    if ext in (".mp4", ".mov"):
-        return header[4:8] == b"ftyp"
+    if ext in _ISOBMFF_EXTENSIONS:
+        return _looks_like_isobmff(header)
 
-    if ext in (".webm", ".mkv"):
+    if ext in _EBML_EXTENSIONS:
         return header[:4] == b"\x1a\x45\xdf\xa3"
 
-    if ext == ".avi":
-        return header[:4] == b"RIFF" and header[8:12] == b"AVI "
+    if ext in _RIFF_EXTENSIONS:
+        marker = _RIFF_EXTENSIONS[ext]
+        return header[:4] == b"RIFF" and header[8:12] == marker
+
+    if ext in _OGG_EXTENSIONS:
+        return header[:4] == b"OggS"
+
+    if ext == ".flac":
+        return header[:4] == b"fLaC"
+
+    if ext == ".flv":
+        return header[:3] == b"FLV"
+
+    if ext in _TS_EXTENSIONS:
+        # MPEG-TS packets start with 0x47 every 188 (or 192 for M2TS) bytes.
+        if header[0] != 0x47:
+            return False
+        return len(header) < 189 or header[188] == 0x47 or header[192] == 0x47
+
+    if ext in _MPEG_PS_EXTENSIONS:
+        return header[:4] in (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3")
+
+    if ext in (".wmv",):
+        return header[:16] == b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"
+
+    if ext == ".mp3":
+        return header[:3] == b"ID3" or (header[0] == 0xFF and header[1] & 0xE0 == 0xE0)
+
+    if ext == ".aac":
+        return header[0] == 0xFF and header[1] & 0xF6 == 0xF0
+
+    if ext in (".aiff", ".aif"):
+        return header[:4] == b"FORM" and header[8:12] in (b"AIFF", b"AIFC")
+
+    if ext == ".mka":
+        return header[:4] == b"\x1a\x45\xdf\xa3"
 
     return False
 

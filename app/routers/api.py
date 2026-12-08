@@ -194,7 +194,10 @@ async def upload_video(request: Request, room_code: str = Form(...), file: Uploa
     # Read first 64 KB and validate magic bytes match the extension
     first_chunk = await file.read(1024 * 64)
     if not validate_magic_bytes(first_chunk, ext):
-        raise HTTPException(400, "File content does not match its extension. Upload a valid video file.")
+        raise HTTPException(
+            400,
+            "File content does not match its extension. Upload a valid video or audio file.",
+        )
 
     safe_name = f"{uuid.uuid4().hex}{ext}"
     dest = MEDIA_DIR / safe_name

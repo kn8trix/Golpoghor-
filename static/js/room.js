@@ -164,7 +164,14 @@
     }
 
     // ---- URL Validation ----
-    const ALLOWED_VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".avi", ".mov", ".m3u8", ".mpd", ".ts", ".m4s", ".ogg", ".ogv"];
+    const ALLOWED_VIDEO_EXTS = [
+        ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".flv",
+        ".mpg", ".mpeg", ".vob", ".ts", ".mts", ".m2ts", ".3gp", ".3g2",
+        ".ogv", ".ogm",
+        ".mp3", ".m4a", ".aac", ".flac", ".wav", ".aiff", ".aif", ".ogg",
+        ".oga", ".opus", ".mka",
+        ".m3u8", ".mpd", ".m4s",
+    ];
 
     function isValidVideoUrl(url) {
         if (!url) return false;
@@ -289,7 +296,7 @@
     function loadVideo(url, type) {
         if (!url) return;
         if (!isValidVideoUrl(url)) {
-            toast("Invalid URL. Must be a YouTube link or direct video file (.mp4, .webm, etc.)", "error");
+            toast("Invalid URL. Use a YouTube link or a direct link to a video/audio file.", "error");
             return;
         }
 
@@ -958,7 +965,7 @@
         const url = videoUrlInput.value.trim();
         if (!url) return;
         if (!isValidVideoUrl(url)) {
-            toast("Only YouTube links or direct video files are allowed (.mp4, .webm, etc.)", "error");
+            toast("Only YouTube links or direct video/audio file links are allowed.", "error");
             return;
         }
         loadVideo(url, "url");

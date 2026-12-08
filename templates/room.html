@@ -19,7 +19,7 @@
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 </head>
 <body class="room-body">
-    <script src="/static/js/particles.js?v=5" defer></script>
+    <script src="/static/js/particles.js?v=6" defer></script>
     <div class="room-app">
         <!-- Top Bar -->
         <header class="room-header">
@@ -172,7 +172,7 @@
                     <div class="source-input" id="uploadInput" style="display:none;">
                         <div class="file-drop-sm" id="fileDropRoom">
                             <span>Drop file or <label for="roomFileInput" class="link">browse</label></span>
-                            <input type="file" id="roomFileInput" accept="video/*,.mkv" hidden>
+                            <input type="file" id="roomFileInput" accept="video/*,audio/*,.mkv,.avi,.ts,.m2ts,.vob" hidden>
                         </div>
                         <div class="upload-progress" id="uploadProgress" style="display:none;">
                             <div class="upload-bar"><div class="upload-bar-fill" id="uploadBarFill"></div></div>
@@ -324,7 +324,7 @@
         <button class="user-ctx-mute-btn" id="userCtxMuteBtn">Mute</button>
     </div>
 
-    <script src="/static/js/room.js?v=7"></script>
+    <script src="/static/js/room.js?v=8"></script>
     <script src="/static/js/mood-glow.js"></script>
 </body>
 </html>
