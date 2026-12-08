@@ -1670,7 +1670,7 @@
 
             const avatar = document.createElement("img");
             avatar.className = "user-list-avatar";
-            avatar.src = u.picture || "/static/assets/mascot.png";
+            avatar.src = u.picture || "/static/assets/mascot.png?v=2";
             avatar.alt = "";
             avatar.referrerPolicy = "no-referrer";
 

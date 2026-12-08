@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="static/assets/mascot.png" alt="Golpoghor" width="80"><br>
+  <img src="static/assets/mascot.png?v=2" alt="Golpoghor" width="80"><br>
   <img src="static/assets/title.svg" alt="Golpoghor" width="340">
 </p>
 <p align="center"><strong>Watch videos together, perfectly in sync.</strong> No accounts, no hassle — just create a room, share the code, and enjoy.</p>
