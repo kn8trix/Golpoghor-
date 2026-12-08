@@ -238,6 +238,71 @@ def validate_magic_bytes(header: bytes, extension: str) -> bool:
     return False
 
 
+def detect_media_format(header: bytes) -> str | None:
+    """Detect the actual media format from magic bytes.
+
+    Returns the file extension (without dot) of the detected format,
+    or None if the header does not match any known video/audio format.
+    """
+    if not header or len(header) < 12:
+        return None
+
+    # ISO-BMFF: .mp4, .m4v, .m4a, .mov, .3gp, .3g2
+    if _looks_like_isobmff(header):
+        return "mp4"  # closest match; containers are interchangeable for playback
+
+    # EBML/Matroska: .webm, .mkv, .mka
+    if header[:4] == b"\x1a\x45\xdf\xa3":
+        # Distinguish Matroska variants by looking at the segment ID or content
+        return "mkv"
+
+    # RIFF: .avi (AVI ), .wav (WAVE)
+    if header[:4] == b"RIFF" and len(header) >= 12:
+        fourcc = header[8:12]
+        if fourcc == b"AVI ":
+            return "avi"
+        if fourcc == b"WAVE":
+            return "wav"
+
+    # OGG: .ogg, .oga, .ogv, .ogm, .opus
+    if header[:4] == b"OggS":
+        return "ogg"
+
+    # FLAC
+    if header[:4] == b"fLaC":
+        return "flac"
+
+    # FLV
+    if header[:3] == b"FLV":
+        return "flv"
+
+    # MPEG-TS: .ts, .mts, .m2ts
+    if header[0] == 0x47:
+        return "ts"
+
+    # MPEG-PS: .mpg, .mpeg, .vob
+    if header[:4] in (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3"):
+        return "mpg"
+
+    # WMV/ASF
+    if header[:16] == b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c":
+        return "wmv"
+
+    # MP3 (ID3 or MPEG sync)
+    if header[:3] == b"ID3" or (header[0] == 0xFF and header[1] & 0xE0 == 0xE0):
+        return "mp3"
+
+    # AAC (ADTS)
+    if header[0] == 0xFF and header[1] & 0xF6 == 0xF0:
+        return "aac"
+
+    # AIFF/AIFC
+    if header[:4] == b"FORM" and len(header) >= 12 and header[8:12] in (b"AIFF", b"AIFC"):
+        return "aiff"
+
+    return None
+
+
 def validate_playback_rate(rate) -> float:
     """Clamp playback rate to safe range [0.25, 4.0]."""
     try:

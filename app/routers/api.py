@@ -14,6 +14,7 @@ from app.rooms import room_manager
 from app.auth import get_current_user
 from app.security import (
     ALLOWED_UPLOAD_EXTENSIONS,
+    detect_media_format,
     sanitize_text,
     validate_room_code,
     validate_video_url,
@@ -191,13 +192,21 @@ async def upload_video(request: Request, room_code: str = Form(...), file: Uploa
             f"File type '{ext}' not allowed. Accepted: {', '.join(sorted(ALLOWED_UPLOAD_EXTENSIONS))}",
         )
 
-    # Read first 64 KB and validate magic bytes match the extension
+    # Read first 64 KB and validate magic bytes
     first_chunk = await file.read(1024 * 64)
+
+    # Check that the file content matches the claimed extension
     if not validate_magic_bytes(first_chunk, ext):
-        raise HTTPException(
-            400,
-            "File content does not match its extension. Upload a valid video or audio file.",
-        )
+        # Extension doesn't match — detect the actual format from magic bytes
+        detected = detect_media_format(first_chunk)
+        if not detected or f".{detected}" not in ALLOWED_UPLOAD_EXTENSIONS:
+            raise HTTPException(
+                400,
+                "File content does not match its extension. Upload a valid video or audio file.",
+            )
+        # The file is a valid media format but with a wrong extension.
+        # Use the detected extension so playback and transcoding work correctly.
+        ext = f".{detected}"
 
     safe_name = f"{uuid.uuid4().hex}{ext}"
     dest = MEDIA_DIR / safe_name
