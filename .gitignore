@@ -9,3 +9,8 @@ build/
 venv/
 deploy/*
 ./deploy/
+
+# Local secrets — never commit SSH keys
+*.key
+*.pem
+ssh-key-*

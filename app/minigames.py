@@ -1,4 +1,4 @@
-"""SnuggleStream Bot — Mini-game manager (drinking game voting, etc.)."""
+"""Golpoghor Bot — Mini-game manager (drinking game voting, etc.)."""
 
 import asyncio
 import json
@@ -14,7 +14,7 @@ _TOPICS_FILE = Path(__file__).parent / "drinkingGameTopics.json"
 with open(_TOPICS_FILE, "r", encoding="utf-8") as _f:
     DRINKING_GAME_TOPICS: list[str] = json.load(_f)
 
-BOT_NAME = "SnuggleStream Bot"
+BOT_NAME = "Golpoghor Bot"
 
 # Cooldown: at least 10 minutes between bot-initiated games per room
 GAME_COOLDOWN_SECONDS = 600

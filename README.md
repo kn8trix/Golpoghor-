@@ -1,6 +1,6 @@
 <p align="center">
-  <img src="static/assets/kitty.png" alt="SnuggleStream" width="80"><br>
-  <img src="static/assets/title.svg" alt="SnuggleStream" width="340">
+  <img src="static/assets/mascot.png" alt="Golpoghor" width="80"><br>
+  <img src="static/assets/title.svg" alt="Golpoghor" width="340">
 </p>
 <p align="center"><strong>Watch videos together, perfectly in sync.</strong> No accounts, no hassle — just create a room, share the code, and enjoy.</p>
 
@@ -28,7 +28,7 @@
 ## Project Structure
 
 ```
-SnuggleStream/
+Golpoghor/
 ├── app/
 │   ├── __init__.py
 │   ├── auth.py            # Google OAuth2 authentication
@@ -83,7 +83,7 @@ SnuggleStream/
 
 ```bash
 # Clone or navigate to the project
-cd SnuggleStream
+cd Golpoghor
 
 # Create virtual environment
 python -m venv venv
@@ -140,13 +140,112 @@ server {
 }
 ```
 
+## Deploy on an Oracle Cloud VPS
+
+Golpoghor needs a long-lived single process: rooms, playback state and
+WebSocket connections live in memory, so serverless or multi-worker setups break
+sync. The repo includes ready-to-use deployment files:
+
+| File | Purpose |
+|---|---|
+| `ops/setup-vps.sh` | Installs packages, clones the repo to `/opt/golpoghor`, builds the venv, writes `.env`, installs and starts systemd + nginx |
+| `ops/golpoghor.service` | systemd unit (`--workers 1`, restarts on failure, listens on `127.0.0.1:8000`) |
+| `ops/nginx-golpoghor.conf` | Reverse proxy with WebSocket upgrade, 15 GB uploads and long timeouts |
+
+### 1. Open the ports (two firewalls on Oracle)
+
+Oracle Cloud blocks traffic in **two** places. Both must allow HTTP/HTTPS:
+
+1. **OCI console** → Networking → VCN → Security Lists → add ingress rules for
+   TCP `80` and `443` from `0.0.0.0/0`.
+2. **Inside the instance** — Oracle's Ubuntu images ship with a restrictive
+   `iptables` ruleset that keeps 80/443 closed even after step 1:
+
+```bash
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80  -j ACCEPT
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+sudo netfilter-persistent save
+```
+
+(If you use `ufw` instead: `sudo ufw allow 'Nginx Full'`.)
+
+### 2. Provision
+
+```bash
+ssh ubuntu@<your-vps-ip>
+sudo apt-get update && sudo apt-get install -y git
+
+# point DNS for your domain at the instance first, then:
+sudo DOMAIN=watch.example.com bash <(curl -fsSL https://raw.githubusercontent.com/kn8trix/Golpoghor-/main/ops/setup-vps.sh)
+```
+
+Or clone manually and run `sudo DOMAIN=watch.example.com bash ops/setup-vps.sh`.
+The script sets up `/opt/golpoghor`, a `golpoghor` system user, a venv, a random
+`SESSION_SECRET`, and enables the `golpoghor` service.
+
+### 3. Configure credentials
+
+Edit `/opt/golpoghor/.env`:
+
+```ini
+BASE_URL=https://watch.example.com
+SESSION_SECRET=<64 hex chars>
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+GIPHY_API_KEY=...        # optional
+```
+
+Add `https://watch.example.com/auth/callback` as an authorised redirect URI on
+the Google OAuth client, then `sudo systemctl restart golpoghor`.
+
+### 4. TLS
+
+```bash
+sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d watch.example.com
+```
+
+### 5. Verify
+
+```bash
+systemctl status golpoghor --no-pager      # active (running)
+curl -I https://watch.example.com/          # 200 + CSP header
+journalctl -u golpoghor -f                 # live app logs
+```
+
+> **`ffmpeg` is required** for HLS transcoding of uploads. The setup script
+> installs it; without it uploads still play as a single file but the quality
+> switcher stays disabled.
+>
+> On a 1 GB free-tier instance, transcoding a long upload can exhaust memory —
+> use the Ampere A1 shape (or a larger instance) if you plan to accept big uploads.
+> If `pip` ever has to build `cryptography`/`watchfiles` from source on ARM, also
+> install `build-essential` and `python3-dev`.
+
+### Updating a deployed instance
+
+```bash
+sudo git -C /opt/golpoghor pull && sudo /opt/golpoghor/.venv/bin/pip install -r /opt/golpoghor/requirements.txt && sudo systemctl restart golpoghor
+```
+
+`.github/workflows/deploy.yml` does the same over SSH on every push to `main`;
+set the repo secrets `VPS_SSH_KEY`, `VPS_HOST`, `VPS_USER` and (optionally)
+`VPS_APP_DIR` to enable it.
+
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `8000` | Server port |
+| `BASE_URL` | `http://localhost:8000` | Public origin; used for OAuth redirect and sitemap URLs |
+| `SESSION_SECRET` | `change-me-to-a-random-string` | Cookie signing key |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Google OAuth2 credentials (login is required for every room) |
+| `GIPHY_API_KEY` | — | Enables GIF search in chat |
 | `ROOM_EXPIRY_HOURS` | `24` | Hours before empty rooms expire |
+| `VERCEL` | — | Set by the platform; redirects `MEDIA_DIR` to `/tmp/media` |
+
+A template lives in `.env.example`.
 
 ## How It Works
 
@@ -195,7 +294,7 @@ A GitHub Actions workflow is included at `.github/workflows/deploy.yml`. Every p
 
 ### Prerequisites
 
-- A VPS running the app at `/opt/snugglestream` with the `snugglestream` systemd service
+- A VPS running the app at `/opt/golpoghor` with the `golpoghor` systemd service
 - Git initialised on the VPS with your GitHub repo as the `origin` remote
 
 ### 1. Set up the VPS repo
@@ -203,7 +302,7 @@ A GitHub Actions workflow is included at `.github/workflows/deploy.yml`. Every p
 SSH into your server and run:
 
 ```bash
-cd /opt/snugglestream
+cd /opt/golpoghor
 git init
 git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
 git fetch origin main
@@ -248,7 +347,7 @@ Push to `main` and the workflow will:
 1.#SSH into your server
 3. `git fetch` + `git reset --hard` to the latest commit
 4. `pip install -r requirements.txt`
-5. `systemctl restart snugglestream`
+5. `systemctl restart golpoghor`
 
 #### This code falls under
 

@@ -1,4 +1,4 @@
-/* SnuggleStream — Ambient Mood Glow for Video
+/* Golpoghor — Ambient Mood Glow for Video
  *
  * Samples the currently playing video and projects a soft coloured glow
  * behind the video container, similar to YouTube's ambient mode.

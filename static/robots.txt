@@ -1,4 +1,4 @@
-# SnuggleStream — robots.txt
+# Golpoghor — robots.txt
 User-agent: *
 Allow: /
 Disallow: /api/

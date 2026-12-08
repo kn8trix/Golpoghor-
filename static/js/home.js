@@ -1,4 +1,4 @@
-/* SnuggleStream — Home Page Logic */
+/* Golpoghor — Home Page Logic */
 (function () {
     "use strict";
 

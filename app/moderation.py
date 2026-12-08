@@ -1,4 +1,4 @@
-"""Chat content moderation for SnuggleStream.
+"""Chat content moderation for Golpoghor.
 
 Policy: swear words are allowed, but slurs, hate speech, and URLs are blocked.
 Rate limit: 1 message per 2 seconds per user.

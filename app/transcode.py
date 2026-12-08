@@ -1,4 +1,4 @@
-"""HLS adaptive-bitrate transcoding pipeline for SnuggleStream."""
+"""HLS adaptive-bitrate transcoding pipeline for Golpoghor."""
 
 import asyncio
 import json

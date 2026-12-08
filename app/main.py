@@ -1,4 +1,4 @@
-"""SnuggleStream — Synchronized video watching with friends."""
+"""Golpoghor — Synchronized video watching with friends."""
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -54,7 +54,7 @@ class SecurityHeadersMiddleware:
 
 # --------------- App Setup ---------------
 
-app = FastAPI(title="SnuggleStream", version="1.0.0")
+app = FastAPI(title="Golpoghor", version="1.0.0")
 
 # Middleware (outermost first)
 app.add_middleware(SecurityHeadersMiddleware)

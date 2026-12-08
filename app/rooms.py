@@ -1,4 +1,4 @@
-"""In-memory room management for SnuggleStream."""
+"""In-memory room management for Golpoghor."""
 
 import secrets
 import string

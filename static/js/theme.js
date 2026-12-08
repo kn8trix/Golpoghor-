@@ -1,8 +1,8 @@
-/* SnuggleStream — Theme Toggle */
+/* Golpoghor — Theme Toggle */
 (function () {
     "use strict";
 
-    var STORAGE_KEY = "snuggle-theme";
+    var STORAGE_KEY = "golpo-theme";
 
     function getPreferred() {
         var stored = localStorage.getItem(STORAGE_KEY);

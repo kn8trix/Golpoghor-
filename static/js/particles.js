@@ -20,7 +20,7 @@
         var sx  = rand(-5, 30).toFixed(2);
         var sy  = rand(-5, 20).toFixed(2);
         var fs  = rand(0.9, 1.6).toFixed(2);
-        var name = "snuggle-p" + i;
+        var name = "golpo-p" + i;
 
         css += "@keyframes " + name + "{" +
             "0%{opacity:0;transform:translate(0px,0px) rotate(0deg) scale(0.7);}" +

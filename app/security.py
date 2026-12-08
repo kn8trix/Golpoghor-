@@ -1,4 +1,4 @@
-"""Security utilities for SnuggleStream."""
+"""Security utilities for Golpoghor."""
 
 import math
 import re

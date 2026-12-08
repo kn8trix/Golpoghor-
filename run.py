@@ -1,4 +1,4 @@
-"""Entry point for SnuggleStream."""
+"""Entry point for Golpoghor."""
 
 import uvicorn
 from app.config import HOST, PORT

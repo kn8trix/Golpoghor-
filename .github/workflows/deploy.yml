@@ -11,22 +11,21 @@ jobs:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1
         with:
-          host: snugglestream.uk
-          username: root
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             set -e
-            APP_DIR="/opt/snugglestream"
+            APP_DIR="/opt/golpoghor"
 
             echo "==> Pulling latest code..."
-            cd "$APP_DIR"
-            git fetch origin main
-            git reset --hard origin/main
+            sudo git -C "$APP_DIR" fetch origin main
+            sudo git -C "$APP_DIR" reset --hard origin/main
 
             echo "==> Installing dependencies..."
-            .venv/bin/pip install --quiet -r requirements.txt
+            sudo "$APP_DIR/.venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt"
 
             echo "==> Restarting service..."
-            systemctl restart snugglestream
+            sudo systemctl restart golpoghor
 
             echo "==> Deploy complete!"

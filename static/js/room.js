@@ -1,4 +1,4 @@
-/* SnuggleStream — Room Page Logic */
+/* Golpoghor — Room Page Logic */
 (function () {
     "use strict";
 
@@ -519,7 +519,7 @@
         ws.onopen = () => {
             toast("Connected to room", "success");
             // Tell server our display name and picture
-            const alias = localStorage.getItem("snuggle_alias");
+            const alias = localStorage.getItem("golpo_alias");
             const name = alias || appData.dataset.userName || "Anonymous";
             const picture = appData.dataset.userPicture || "";
             send({ type: "set_name", name: name, picture: picture });
@@ -1151,7 +1151,7 @@
             if (!res.ok) { window.location.href = "/"; return; }
             const room = await res.json();
             roomNameEl.textContent = room.name;
-            document.title = `${room.name} — SnuggleStream`;
+            document.title = `${room.name} — Golpoghor`;
         } catch {
             // retry on WS connect
         }
@@ -1670,7 +1670,7 @@
 
             const avatar = document.createElement("img");
             avatar.className = "user-list-avatar";
-            avatar.src = u.picture || "/static/assets/kitty.png";
+            avatar.src = u.picture || "/static/assets/mascot.png";
             avatar.alt = "";
             avatar.referrerPolicy = "no-referrer";
 
@@ -2294,7 +2294,7 @@
     }
 
     // ---- Init ----
-    const storedAlias = localStorage.getItem("snuggle_alias");
+    const storedAlias = localStorage.getItem("golpo_alias");
     const userName = storedAlias || appData.dataset.userName;
     if (userName) nicknameInput.value = userName;
     loadRoomInfo();

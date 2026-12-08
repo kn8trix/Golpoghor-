@@ -1,8 +1,8 @@
-# SnuggleStream
+# Golpoghor
 
 > Watch videos together with friends, perfectly synchronized.
 
-SnuggleStream is a free, browser-based platform that lets friends watch video content together in real time. It synchronizes playback so everyone in a room sees the same moment at the same time.
+Golpoghor is a free, browser-based platform that lets friends watch video content together in real time. It synchronizes playback so everyone in a room sees the same moment at the same time.
 
 ## What It Does
 
