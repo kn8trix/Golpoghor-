@@ -44,7 +44,7 @@ if [ ! -f "$APP_DIR/.env" ]; then
   if [ -n "$DOMAIN" ]; then
     sed -i "s|^BASE_URL=.*|BASE_URL=https://$DOMAIN|" "$APP_DIR/.env"
   fi
-  echo "!! Created $APP_DIR/.env — add GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET before going live."
+  echo "!! Created $APP_DIR/.env — accounts are created in-app via /auth/signup."
 fi
 chown "$APP_USER":"$APP_USER" "$APP_DIR/.env"
 chmod 600 "$APP_DIR/.env"

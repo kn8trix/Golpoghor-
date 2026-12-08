@@ -231,6 +231,7 @@ a:hover { text-decoration: underline; }
     margin-bottom: 0;
 }
 input[type="text"],
+input[type="password"],
 input[type="url"],
 input[type="number"],
 select {
@@ -1231,28 +1232,14 @@ input:focus, select:focus {
     max-width: 420px;
     width: 100%;
 }
-.google-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: .7rem;
-    width: 100%;
-    padding: .85rem 1.5rem;
-    background: #fff;
-    color: #333;
-    border: none;
+.login-error {
+    margin-bottom: 1.2rem;
+    padding: .7rem 1rem;
+    border: 1px solid var(--red);
     border-radius: var(--radius-sm);
-    font-family: var(--font);
-    font-size: 1rem;
-    font-weight: 600;
-    cursor: pointer;
-    text-decoration: none;
-    transition: box-shadow .2s, transform .15s;
-}
-.google-btn:hover {
-    box-shadow: 0 2px 12px rgba(0,0,0,.3);
-    transform: translateY(-1px);
-    text-decoration: none;
+    background: rgba(240,111,126,.12);
+    color: var(--red);
+    font-size: .9rem;
 }
 .login-note {
     text-align: center;
@@ -1345,6 +1332,21 @@ input:focus, select:focus {
 .btn-signin:hover {
     background: var(--primary);
     color: #fff;
+    text-decoration: none;
+}
+.btn-signup {
+    padding: .45rem 1.2rem;
+    font-size: .85rem;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: var(--primary);
+    color: #1a0a14;
+    text-decoration: none;
+    transition: all .2s;
+}
+.btn-signup:hover {
+    background: var(--primary-h);
     text-decoration: none;
 }
 

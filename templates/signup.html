@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Golpoghor — Create Account</title>
+    <meta name="description" content="Create a Golpoghor account to host and join watch parties. Watch videos together with friends, perfectly in sync.">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="stylesheet" href="/static/css/style.css?v=19">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="/static/js/theme.js"></script>
+</head>
+<body>
+    <script src="/static/js/particles.js?v=5" defer></script>
+    <div class="app">
+        <div class="login-wrapper">
+            <div class="login-card">
+                <div style="text-align: right; margin-bottom: .5rem;">
+                    <button class="theme-toggle" title="Toggle dark theme" aria-label="Toggle dark theme">
+                        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+                        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                    </button>
+                </div>
+                <div class="logo" style="justify-content: center; margin-bottom: .5rem;">
+                    <img src="/static/assets/mascot.png?v=2" alt="Golpoghor" class="logo-kitty">
+                    <h1>Golpoghor</h1>
+                </div>
+                <p class="tagline" style="text-align:center; margin-bottom: 2rem;">Create an account to start watching together.</p>
+
+                {% if error %}
+                <p class="login-error">{{ error }}</p>
+                {% endif %}
+
+                <form method="post" action="/auth/signup">
+                    <div class="form-group">
+                        <label for="username">Username</label>
+                        <input type="text" id="username" name="username" value="{{ username or '' }}"
+                               autocomplete="username" minlength="3" maxlength="20" required autofocus>
+                        <span class="hint">3–20 characters: letters, numbers, dot, dash or underscore.</span>
+                    </div>
+                    <div class="form-group">
+                        <label for="password">Password</label>
+                        <input type="password" id="password" name="password" autocomplete="new-password" minlength="8" required>
+                        <span class="hint">At least 8 characters.</span>
+                    </div>
+                    <div class="form-group">
+                        <label for="confirm">Confirm password</label>
+                        <input type="password" id="confirm" name="confirm" autocomplete="new-password" minlength="8" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="width:100%;">Create Account</button>
+                </form>
+
+                <p class="login-note">Already have an account? <a href="/auth/login">Sign in</a></p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

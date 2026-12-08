@@ -14,7 +14,7 @@
     <meta property="og:description" content="Learn how Golpoghor collects, uses, and protects your personal data.">
     <meta property="og:url" content="{{ base_url }}/privacy">
     <meta property="og:image" content="{{ base_url }}/static/assets/mascot.png?v=2">
-    <link rel="stylesheet" href="/static/css/style.css?v=18">
+    <link rel="stylesheet" href="/static/css/style.css?v=19">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="/static/js/theme.js"></script>
@@ -50,7 +50,7 @@
             <h3>2. Data We Collect</h3>
             <p>We collect the minimum amount of data needed to operate the service:</p>
             <ul>
-                <li><strong>Google Account Information.</strong> When you sign in via Google OAuth, we receive your display name, email address, and profile picture. We use these to identify you in watch party rooms.</li>
+                <li><strong>Account Information.</strong> When you sign in with a username and password, we verify the username you enter. Your password is checked and never stored.</li>
                 <li><strong>Session Data.</strong> We store a session cookie on your browser to keep you signed in. This cookie contains a session identifier and expires after 7 days.</li>
                 <li><strong>Room Data.</strong> When you create or join a room, playback state, chat messages, and participant information are held in server memory. This data is ephemeral and is permanently deleted when the room empties.</li>
                 <li><strong>Uploaded Files.</strong> If you upload a video file, it is stored temporarily on the server for transcoding and streaming. Files are removed after the session ends.</li>
@@ -60,7 +60,7 @@
             <p>We use the data we collect solely to:</p>
             <ul>
                 <li>Authenticate your identity so you can create and join rooms.</li>
-                <li>Display your name and profile picture to other participants in a room.</li>
+                <li>Display your username to other participants in a room.</li>
                 <li>Maintain your session state across page loads.</li>
                 <li>Transcode and serve uploaded video files for synchronised playback.</li>
             </ul>
@@ -69,24 +69,23 @@
             <h3>4. Third-Party Services</h3>
             <p>Golpoghor integrates with the following third-party services, each of which has its own privacy policy:</p>
             <ul>
-                <li><strong>Google OAuth 2.0</strong> — used for authentication. <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</li>
                 <li><strong>Google AdSense</strong> — used to display advertisements. AdSense may use cookies and similar technologies to serve ads based on your browsing history. <a href="https://policies.google.com/technologies/ads" target="_blank" rel="noopener noreferrer">Google Ads Privacy</a>.</li>
                 <li><strong>GIPHY</strong> — used for GIF search in chat. <a href="https://support.giphy.com/hc/en-us/articles/360032872931" target="_blank" rel="noopener noreferrer">GIPHY Privacy Policy</a>.</li>
                 <li><strong>Google Fonts</strong> — used to load the Inter typeface. <a href="https://developers.google.com/fonts/faq/privacy" target="_blank" rel="noopener noreferrer">Google Fonts Privacy</a>.</li>
             </ul>
 
             <h3>5. Cookies</h3>
-            <p>We use cookies to maintain your signed-in session and to remember your theme preference. Third-party services (Google AdSense, Google OAuth) may set their own cookies. For full details, see our <a href="/cookies">Cookie Policy</a>.</p>
+            <p>We use cookies to maintain your signed-in session and to remember your theme preference. Third-party services (such as Google AdSense) may set their own cookies. For full details, see our <a href="/cookies">Cookie Policy</a>.</p>
 
             <h3>6. Data Sharing</h3>
-            <p>We do not sell, rent, or trade your personal data to anyone. We do not share your data with third parties except as required to operate the services listed above (authentication, ad serving, GIF search). We may disclose data if required by law or to protect the rights and safety of our users.</p>
+            <p>We do not sell, rent, or trade your personal data to anyone. We do not share your data with third parties except as required to operate the services listed above (ad serving, GIF search). We may disclose data if required by law or to protect the rights and safety of our users.</p>
 
             <h3>7. Data Retention</h3>
             <ul>
                 <li><strong>Session data</strong> is retained for up to 7 days (the session cookie lifetime) and then automatically expires.</li>
                 <li><strong>Room data</strong> (chat messages, playback state, participant lists) is held only in server memory and is deleted the moment a room empties.</li>
                 <li><strong>Uploaded video files</strong> are stored temporarily for the duration of the session and removed afterwards.</li>
-                <li><strong>Google account information</strong> (name, email, picture) is stored only in your active session. We do not maintain a persistent user database.</li>
+                <li><strong>Account information</strong> (your username) is stored only in your active session. We do not maintain a persistent user database, and passwords are never stored.</li>
             </ul>
 
             <h3>8. Your Rights (GDPR / UK GDPR / CCPA)</h3>

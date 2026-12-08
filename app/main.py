@@ -7,6 +7,7 @@ from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import STATIC_DIR, MEDIA_DIR, SESSION_SECRET, BASE_URL
+from app.db import init_db
 from app.routers import api, ws, pages, auth
 
 # --------------- Security Headers Middleware ---------------
@@ -66,6 +67,9 @@ app.add_middleware(
     max_age=7 * 24 * 3600,
     https_only=BASE_URL.startswith("https://"),
 )
+
+# Accounts table (SQLite, created on first run)
+init_db()
 
 # Static files (media served via authenticated endpoint in pages router)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
