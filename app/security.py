@@ -30,6 +30,15 @@ _YOUTUBE_HOSTS = {
     "youtu.be", "www.youtu.be",
 }
 
+_SRT_TIMING_LINE = re.compile(
+    r"^(\s*)(\d{2}:\d{2}:\d{2},\d{3})(\s+-->\s+)(\d{2}:\d{2}:\d{2},\d{3})(.*)$"
+)
+_VTT_TIMING_LINE = re.compile(
+    r"^\s*(?:\d{2}:)?\d{2}:\d{2}\.\d{3}\s+-->\s+"
+    r"(?:\d{2}:)?\d{2}:\d{2}\.\d{3}(?:\s+.*)?$"
+)
+_VTT_HEADER = re.compile(r"^WEBVTT(?:[ \t].*)?$")
+
 _YT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 # Room code: exactly 6 uppercase alphanumeric characters
@@ -41,6 +50,50 @@ def sanitize_text(text, max_length: int = 500) -> str:
     if not isinstance(text, str):
         return ""
     return text.strip()[:max_length]
+
+
+def convert_subtitle_to_vtt(content: bytes, extension: str) -> str | None:
+    """Validate WebVTT or convert a well-formed SRT timing track to WebVTT."""
+    try:
+        text = content.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        return None
+
+    if not text.strip() or "\x00" in text:
+        return None
+    lines = text.splitlines()
+    if extension.lower() == ".vtt":
+        if not lines or not _VTT_HEADER.fullmatch(lines[0].strip()):
+            return None
+        timing_lines = [line for line in lines if "-->" in line]
+        if not timing_lines or any(not _VTT_TIMING_LINE.fullmatch(line) for line in timing_lines):
+            return None
+        return text.rstrip() + "\n"
+
+    if extension.lower() != ".srt":
+        return None
+
+    converted = []
+    timing_count = 0
+    for line in lines:
+        if "-->" not in line:
+            converted.append(line)
+            continue
+        match = _SRT_TIMING_LINE.fullmatch(line)
+        if not match:
+            return None
+        converted.append(
+            match.group(1)
+            + match.group(2).replace(",", ".")
+            + match.group(3)
+            + match.group(4).replace(",", ".")
+            + match.group(5)
+        )
+        timing_count += 1
+
+    if not timing_count:
+        return None
+    return "WEBVTT\n\n" + "\n".join(converted).strip() + "\n"
 
 
 def validate_room_code(code: str) -> str | None:

@@ -756,6 +756,21 @@ input:focus, select:focus {
     overflow-y: auto;
 }
 
+/* Fullscreen stage — wraps the video + controls + chat overlays */
+.video-stage {
+    display: flex;
+    flex-direction: column;
+    background: #000;
+}
+.video-stage-main {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
 /* Video Container */
 .video-container {
     position: relative;
@@ -766,12 +781,40 @@ input:focus, select:focus {
     display: flex;
     align-items: center;
     justify-content: center;
+    /* Own stacking context so the mood-glow layer can never composite over the video */
+    isolation: isolate;
 }
 .video-container video {
     width: 100%;
     height: 100%;
     object-fit: contain;
     display: block;
+    /* Pin the picture to its own compositing layer, above the ambient glow.
+       Without this, fading overlays behind/around the video can force the browser
+       to switch between hardware video overlay and composited rendering, which
+       shows up as a brightness/gamma jump. */
+    position: relative;
+    z-index: 1;
+    transform: translateZ(0);
+    isolation: isolate;
+}
+.playback-gesture {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .58);
+}
+.playback-gesture button {
+    padding: .7rem 1rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--primary);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
 }
 .video-empty {
     text-align: center; color: var(--text-dim);
@@ -827,6 +870,15 @@ input:focus, select:focus {
 .controls-left, .controls-right {
     display: flex; align-items: center; gap: .5rem;
 }
+@media (max-width: 520px) {
+    .controls-row { flex-wrap: wrap; row-gap: .25rem; }
+    .controls-left, .controls-right { flex: 1 1 100%; gap: .2rem; }
+    .controls-left { justify-content: space-between; }
+    .controls-right { justify-content: flex-end; }
+    .volume-slider { width: 52px; }
+    .time-display { min-width: 80px; font-size: .72rem; }
+    .ctrl-btn.skip-btn { width: 34px; }
+}
 .ctrl-btn {
     width: 36px; height: 36px;
     display: flex; align-items: center; justify-content: center;
@@ -839,6 +891,11 @@ input:focus, select:focus {
 }
 .ctrl-btn:hover { background: var(--surface); }
 .ctrl-btn svg { width: 20px; height: 20px; }
+.ctrl-btn.skip-btn {
+    width: 42px;
+    font-size: .75rem;
+    font-weight: 700;
+}
 .volume-group {
     display: flex; align-items: center;
 }
@@ -857,6 +914,258 @@ input:focus, select:focus {
     border: 1px solid var(--border);
     color: var(--text);
 }
+
+/* Sync button */
+.ctrl-btn.sync-btn {
+    width: auto;
+    gap: .3rem;
+    padding: 0 .6rem;
+}
+.ctrl-btn.sync-btn svg { width: 16px; height: 16px; }
+.sync-btn-label {
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+}
+.ctrl-btn.sync-btn.synced {
+    color: var(--green);
+    background: rgba(111, 205, 154, .12);
+}
+.ctrl-btn.active { color: var(--primary); }
+
+/* ============================================
+   Fullscreen Stage Layout
+   ============================================ */
+/* The `.is-fullscreen` class is set by JS on the fullscreen wrapper.
+   We deliberately do NOT write `.video-stage:fullscreen, .video-stage:-webkit-full-screen`
+   as one selector list: Firefox does not understand the WebKit-prefixed
+   pseudo-class, which invalidates the whole rule and drops the layout. */
+.video-stage.is-fullscreen {
+    display: flex;
+    flex-direction: row;
+    width: 100vw;
+    height: 100vh;
+    max-height: 100vh;
+    overflow: hidden;
+    background: #000;
+}
+/* Video + controls column: fills the full stage, controls pinned at the bottom */
+.video-stage.is-fullscreen .video-stage-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    max-height: 100%;
+    position: relative;
+}
+/* Neutralise the non-fullscreen aspect-ratio / 70vh cap that caused the gap */
+.video-stage.is-fullscreen .video-container {
+    flex: 1 1 auto;
+    width: 100%;
+    height: auto;
+    aspect-ratio: auto;
+    max-height: none;
+    min-height: 0;
+    overflow: hidden;
+}
+.video-stage.is-fullscreen .video-container video {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
+    object-fit: contain;
+}
+.video-stage.is-fullscreen .video-controls {
+    flex: 0 0 auto;
+    margin-top: auto;
+    width: 100%;
+    position: relative;
+    z-index: 6;
+}
+
+/* ============================================
+   Fullscreen Ephemeral Chat Pop-ups
+   ============================================ */
+.fs-chat-popups {
+    position: absolute;
+    top: .75rem;
+    right: .75rem;
+    bottom: .75rem;
+    width: min(300px, 42%);
+    z-index: 12;
+    display: none;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: .4rem;
+    overflow: hidden;
+    pointer-events: none;
+}
+.video-stage.is-fullscreen .fs-chat-popups {
+    display: flex;
+}
+.video-stage.is-fullscreen.drawer-open .fs-chat-popups {
+    display: none;
+}
+.fs-chat-pop {
+    display: flex;
+    flex-direction: column;
+    gap: .1rem;
+    padding: .45rem .65rem;
+    background: rgba(24, 16, 23, .78);
+    border: 1px solid rgba(243, 151, 177, .22);
+    border-left: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+    backdrop-filter: none;
+    animation: fsChatPopIn .22s ease-out;
+}
+.fs-chat-pop-name {
+    font-size: .72rem;
+    font-weight: 700;
+    color: var(--accent);
+}
+.fs-chat-pop-text {
+    font-size: .84rem;
+    color: var(--text);
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+}
+.fs-chat-pop.leaving { animation: fsChatPopOut .32s ease-in forwards; }
+@keyframes fsChatPopIn {
+    from { opacity: 0; transform: translateX(16px); }
+    to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes fsChatPopOut {
+    from { opacity: 1; transform: translateX(0); }
+    to   { opacity: 0; transform: translateX(12px); }
+}
+
+/* ============================================
+   Fullscreen Chat Drawer
+   ============================================ */
+/* Hidden by default and takes no layout space until it is opened in fullscreen */
+.fullscreen-chat-drawer {
+    display: none;
+    width: 0;
+    flex: 0 0 0;
+    overflow: hidden;
+}
+/* Right-side panel: only inside the fullscreen wrapper, only when toggled open */
+.video-stage.is-fullscreen .fullscreen-chat-drawer.open {
+    display: flex;
+    flex-direction: column;
+    width: 340px;
+    flex: 0 0 340px;
+    flex-shrink: 0;
+    height: 100%;
+    max-height: 100%;
+    max-width: 45vw;
+    overflow: hidden;
+    background: var(--bg-card);
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .35);
+    animation: fsDrawerIn .22s ease-out;
+}
+@keyframes fsDrawerIn {
+    from { opacity: 0; transform: translateX(24px); }
+    to   { opacity: 1; transform: translateX(0); }
+}
+.fs-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: .65rem .85rem;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.fs-drawer-title {
+    font-size: .9rem;
+    font-weight: 600;
+    color: var(--text);
+}
+.fs-drawer-close {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 .2rem;
+}
+.fs-drawer-close:hover { color: var(--text); }
+.fs-drawer-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+.fs-drawer-form {
+    display: flex;
+    align-items: flex-end;
+    gap: .4rem;
+    padding: .6rem .75rem;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.fs-drawer-form textarea {
+    flex: 1;
+    min-width: 0;
+    padding: .5rem .7rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: .85rem;
+    outline: none;
+    resize: none;
+}
+.fs-drawer-form textarea:focus { border-color: var(--primary); }
+
+.captions-selector {
+    position: relative;
+    display: inline-block;
+}
+.captions-btn {
+    width: 36px;
+    font-size: .72rem;
+    font-weight: 700;
+}
+.captions-btn.active { color: var(--primary); }
+.captions-menu {
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    margin-bottom: 6px;
+    min-width: 150px;
+    max-width: min(240px, 70vw);
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    z-index: 60;
+    box-shadow: var(--shadow);
+}
+.caption-option,
+.caption-upload {
+    display: block;
+    width: 100%;
+    padding: .5rem .75rem;
+    color: var(--text);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    font-size: .82rem;
+    text-align: left;
+}
+.caption-option:hover,
+.caption-upload:hover { background: var(--surface); }
+.caption-option.active { color: var(--primary); font-weight: 600; }
+.caption-upload { border-top: 1px solid var(--border); }
 
 /* Quality selector */
 .quality-selector {
@@ -915,9 +1224,9 @@ input:focus, select:focus {
     bottom: 100%;
     right: 0;
     margin-bottom: 6px;
-    background: rgba(36, 26, 34, .92);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    /* No backdrop-filter here: this menu floats over the <video>, and blurring
+       the video surface forces a composited redraw that visibly shifts brightness. */
+    background: rgba(36, 26, 34, .97);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     min-width: 170px;
@@ -1044,6 +1353,7 @@ input:focus, select:focus {
     font-size: .88rem;
     word-wrap: break-word;
     overflow-wrap: break-word;
+    white-space: pre-wrap;
 }
 .chat-msg-event {
     text-align: center;
@@ -1063,11 +1373,14 @@ input:focus, select:focus {
     font-size: .82rem !important;
 }
 .chat-input-row {
-    display: flex; gap: .4rem;
+    display: flex; align-items: flex-end; gap: .4rem;
 }
-.chat-input-row input {
+.chat-input-row textarea {
     flex: 1;
-    padding: .55rem .8rem;
+    min-width: 0;
+    min-height: 4.5rem;
+    max-height: 9rem;
+    padding: .6rem .8rem;
     background: var(--bg-input);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -1075,8 +1388,9 @@ input:focus, select:focus {
     font-family: var(--font);
     font-size: .88rem;
     outline: none;
+    resize: vertical;
 }
-.chat-input-row input:focus { border-color: var(--primary); }
+.chat-input-row textarea:focus { border-color: var(--primary); }
 .btn-send {
     padding: .55rem .7rem;
     background: var(--primary);
@@ -1549,12 +1863,7 @@ input:focus, select:focus {
     color: var(--accent);
 }
 
-/* Host-disabled controls */
-.ctrl-btn.host-disabled,
-.progress-bar.host-disabled {
-    opacity: .45;
-    cursor: not-allowed;
-}
+/* Host-only controls */
 .rate-select:disabled {
     opacity: .45;
     cursor: not-allowed;
@@ -2154,6 +2463,9 @@ input:focus, select:focus {
     height: 100%;
     display: block;
     border-radius: inherit;
+}
+
+/* ============================================
    Mini-game (Drinking Game Bot)
    ============================================ */
 
@@ -2187,22 +2499,6 @@ input:focus, select:focus {
     transition: background .2s;
 }
 .btn-stop-game:hover { background: rgba(240,111,126,.15); }
-
-/* Dice button in chat input */
-.btn-game {
-    font-size: 1rem;
-    padding: .4rem .5rem;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    color: var(--text);
-    transition: border-color .2s, background .2s;
-}
-.btn-game:hover {
-    border-color: var(--accent);
-    background: var(--surface);
-}
 
 /* Vote cards in chat */
 .chat-minigame-card {

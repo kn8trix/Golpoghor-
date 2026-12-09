@@ -25,12 +25,28 @@
     const volumeSlider    = $("#volumeSlider");
     const rateSelect      = $("#rateSelect");
     const fullscreenBtn   = $("#fullscreenBtn");
+    const videoStage      = $("#videoStage");
+    const syncBtn         = $("#syncBtn");
+    const syncBtnLabel    = $("#syncBtnLabel");
+    const fsChatToggleBtn = $("#fsChatToggleBtn");
+    const fsChatDrawer    = $("#fsChatDrawer");
+    const fsChatMessages  = $("#fsChatMessages");
+    const fsChatPopups    = $("#fsChatPopups");
+    const fsChatForm      = $("#fsChatForm");
+    const fsChatInput     = $("#fsChatInput");
+    const fsChatCloseBtn  = $("#fsChatCloseBtn");
     const viewerCount     = $("#viewerCount");
     const roomNameEl      = $("#roomName");
     const codeBadge       = $("#roomCodeBadge");
     const chatMessages    = $("#chatMessages");
     const chatForm        = $("#chatForm");
     const chatInput       = $("#chatInput");
+    const skipBackBtn     = $("#skipBackBtn");
+    const skipForwardBtn  = $("#skipForwardBtn");
+    const captionsSelector = $("#captionsSelector");
+    const captionsBtn     = $("#captionsBtn");
+    const captionsMenu    = $("#captionsMenu");
+    const subtitleFileInput = $("#subtitleFileInput");
     const nicknameInput   = $("#nicknameInput");
     const videoUrlInput   = $("#videoUrlInput");
     const loadUrlBtn      = $("#loadUrlBtn");
@@ -42,6 +58,8 @@
     const uploadBarFill   = $("#uploadBarFill");
     const uploadPercent   = $("#uploadPercent");
     const videoLoading    = $("#videoLoading");
+    const playbackGesture = $("#playbackGesture");
+    const playbackGestureBtn = $("#playbackGestureBtn");
     const toastContainer  = $("#toastContainer");
     const streamSettingsEl  = $("#streamSettings");
     const streamSettingsBtn = $("#streamSettingsBtn");
@@ -90,9 +108,21 @@
     let ws = null;
     let userId = null;
     let hostId = null;
+    let hostActionToken = "";
+    let currentMediaIsUpload = false;
+    let pendingNativePlay = false;
+    let reconnectAttempts = 0;
+    let reconnectTimer = null;
+    let reconnectStableTimer = null;
+    let reconnectPending = false;
+    let mediaLoadStartedAt = 0;
+    let mediaFirstFrameLogged = false;
+    let mediaWaitingStartedAt = 0;
     let ignoreEvents = false;
+    let isRemoteSync = false;   // echo-suppression while applying a remote playback update
     let isSeeking = false;
     let voteTimerInterval = null;
+    let syncConfirmTimer = null;
 
     // HLS.js state
     let hlsInstance = null;
@@ -115,6 +145,10 @@
     let countdownEndTime = 0;
 
     function isHost() { return userId && userId === hostId; }
+
+    // True while we are applying a remote playback update, so local <video>
+    // events must not be re-emitted to the server as new control actions.
+    function isApplyingRemote() { return ignoreEvents || isRemoteSync; }
 
     // ---- YouTube IFrame API ----
     let ytPlayer = null;
@@ -192,9 +226,9 @@
 
     function updateHostUI() {
         const host = isHost();
-        // Visual indicator on controls
-        playPauseBtn.classList.toggle("host-disabled", !host);
-        progressBar.classList.toggle("host-disabled", !host);
+        // Playback controls are shared by every member; only speed stays host-only.
+        playPauseBtn.classList.remove("host-disabled");
+        progressBar.classList.remove("host-disabled");
         rateSelect.disabled = !host;
 
         // Source panel visibility — only host can change video
@@ -263,10 +297,29 @@
     function playerPlay() {
         if (activePlayer === "youtube" && ytPlayer && typeof ytPlayer.playVideo === "function") {
             ytPlayer.playVideo();
-        } else if (activePlayer === "native") {
-            videoPlayer.play().catch(() => {});
+        } else if (activePlayer !== "native" || videoPlayer.readyState < 3) {
+            if (videoPlayer.src || videoPlayer.currentSrc || currentHlsUrl) pendingNativePlay = true;
+        } else {
+            pendingNativePlay = false;
+            const playPromise = videoPlayer.play();
+            if (playPromise && typeof playPromise.then === "function") {
+                playPromise.then(() => {
+                    playbackGesture.style.display = "none";
+                }).catch(error => {
+                    if (error.name === "NotAllowedError") {
+                        playbackGesture.style.display = "flex";
+                    } else if (error.name !== "AbortError") {
+                        console.warn("Video playback failed", { room: ROOM_CODE, error: error.name });
+                    }
+                });
+            }
         }
     }
+
+    playbackGestureBtn.addEventListener("click", () => {
+        playbackGesture.style.display = "none";
+        playerPlay();
+    });
 
     function playerPause() {
         if (activePlayer === "youtube" && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
@@ -282,6 +335,15 @@
         } else {
             videoPlayer.currentTime = time;
         }
+    }
+
+    function seekByOffset(offset) {
+        const currentTime = getPlayerTime();
+        const duration = getPlayerDuration();
+        const targetTime = Math.min(Number.isFinite(duration) ? duration : Infinity, Math.max(0, currentTime + offset));
+        if (targetTime === currentTime) return;
+        playerSeekTo(targetTime);
+        if (activePlayer === "youtube") send({ type: "seek", current_time: targetTime });
     }
 
     function playerSetRate(rate) {
@@ -301,6 +363,13 @@
         }
 
         const ytId = extractYouTubeId(url);
+        mediaLoadStartedAt = performance.now();
+        mediaFirstFrameLogged = false;
+        mediaWaitingStartedAt = 0;
+        pendingNativePlay = false;
+        playbackGesture.style.display = "none";
+        currentMediaIsUpload = type === "file";
+        clearSubtitleTracks();
         hideAllPlayers();
         destroyHls();
 
@@ -342,8 +411,15 @@
         if (typeof Hls !== "undefined" && Hls.isSupported()) {
             videoLoading.style.display = "flex";
             const hls = new Hls({
-                maxBufferLength: 30,
-                maxMaxBufferLength: 60,
+                // Buffer well ahead of the playhead (YouTube-style) while workers
+                // parse segments off the main thread. ABR auto-start is the default
+                // (`startLevel: -1`, autoStartLoad: true).
+                enableWorker: true,
+                maxBufferLength: 60,
+                maxMaxBufferLength: 120,
+                backBufferLength: 30,
+                startLevel: -1,
+                autoStartLoad: true,
             });
             hlsInstance = hls;
 
@@ -361,6 +437,13 @@
             });
 
             hls.on(Hls.Events.ERROR, (_e, data) => {
+                console.warn("HLS stream error", {
+                    room: ROOM_CODE,
+                    type: data.type,
+                    details: data.details,
+                    fatal: data.fatal,
+                    responseCode: data.response && data.response.code,
+                });
                 if (data.fatal) {
                     videoLoading.style.display = "none";
                     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -433,6 +516,117 @@
         if (qualityMenu) qualityMenu.style.display = "none";
     }
 
+    function clearSubtitleTracks() {
+        videoPlayer.querySelectorAll("track[data-room-caption]").forEach(track => track.remove());
+        Array.from(videoPlayer.textTracks).forEach(track => { track.mode = "disabled"; });
+        captionsBtn.classList.remove("active");
+        captionsMenu.style.display = "none";
+        captionsBtn.setAttribute("aria-expanded", "false");
+        refreshCaptionsMenu();
+    }
+
+    function setSubtitleTracks(tracks) {
+        videoPlayer.querySelectorAll("track[data-room-caption]").forEach(track => track.remove());
+        const subtitleTracks = Array.isArray(tracks) ? tracks.filter(track =>
+            track && typeof track.src === "string" && track.src.startsWith("/media/") && !track.src.includes("..")
+        ) : [];
+        subtitleTracks.forEach(trackData => {
+            const track = document.createElement("track");
+            track.kind = "subtitles";
+            track.label = String(trackData.label || "Subtitles");
+            track.srclang = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(trackData.language || "") ? trackData.language : "und";
+            track.src = trackData.src;
+            track.dataset.roomCaption = "true";
+            videoPlayer.appendChild(track);
+        });
+        refreshCaptionsMenu();
+    }
+
+    function refreshCaptionsMenu() {
+        if (!captionsMenu) return;
+        captionsMenu.replaceChildren();
+        const textTracks = Array.from(videoPlayer.textTracks).filter(track =>
+            track.kind === "subtitles" || track.kind === "captions"
+        );
+        const addOption = (label, selected, onClick) => {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.className = "caption-option" + (selected ? " active" : "");
+            option.textContent = label;
+            option.addEventListener("click", onClick);
+            captionsMenu.appendChild(option);
+        };
+
+        addOption("Off", textTracks.every(track => track.mode !== "showing"), () => {
+            textTracks.forEach(track => { track.mode = "disabled"; });
+            captionsBtn.classList.remove("active");
+            captionsMenu.style.display = "none";
+            captionsBtn.setAttribute("aria-expanded", "false");
+            refreshCaptionsMenu();
+        });
+        textTracks.forEach((track, index) => {
+            addOption(track.label || track.language || `Subtitle ${index + 1}`, track.mode === "showing", () => {
+                textTracks.forEach(candidate => { candidate.mode = candidate === track ? "showing" : "disabled"; });
+                captionsBtn.classList.add("active");
+                captionsMenu.style.display = "none";
+                captionsBtn.setAttribute("aria-expanded", "false");
+                refreshCaptionsMenu();
+            });
+        });
+
+        if (isHost() && currentMediaIsUpload) {
+            const upload = document.createElement("button");
+            upload.type = "button";
+            upload.className = "caption-upload";
+            upload.textContent = "Upload .vtt or .srt";
+            upload.addEventListener("click", () => {
+                captionsMenu.style.display = "none";
+                captionsBtn.setAttribute("aria-expanded", "false");
+                subtitleFileInput.click();
+            });
+            captionsMenu.appendChild(upload);
+        }
+        captionsBtn.disabled = textTracks.length === 0 && !(isHost() && currentMediaIsUpload);
+        captionsSelector.style.display = "";
+    }
+
+    async function uploadSubtitle(file) {
+        if (!isHost() || !hostActionToken) {
+            toast("Only the host can upload subtitles", "error");
+            return;
+        }
+        const subtitleUrl = new URL("/api/subtitles", location.origin);
+        subtitleUrl.searchParams.set("room_code", ROOM_CODE);
+        subtitleUrl.searchParams.set("filename", file.name);
+        try {
+            const response = await fetch(subtitleUrl, {
+                method: "POST",
+                headers: { "X-Host-Action-Token": hostActionToken },
+                body: file,
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.detail || "Subtitle upload failed");
+            toast("Subtitles added", "success");
+        } catch (error) {
+            toast(error.message || "Subtitle upload failed", "error");
+        }
+    }
+
+    captionsBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        refreshCaptionsMenu();
+        const open = captionsMenu.style.display !== "none";
+        captionsMenu.style.display = open ? "none" : "block";
+        captionsBtn.setAttribute("aria-expanded", String(!open));
+    });
+    captionsMenu.addEventListener("click", e => e.stopPropagation());
+    videoPlayer.addEventListener("loadedmetadata", refreshCaptionsMenu);
+    videoPlayer.textTracks.addEventListener?.("addtrack", refreshCaptionsMenu);
+    subtitleFileInput.addEventListener("change", () => {
+        if (subtitleFileInput.files.length) uploadSubtitle(subtitleFileInput.files[0]);
+        subtitleFileInput.value = "";
+    });
+
     // Toggle quality menu
     if (qualityBtn) {
         qualityBtn.addEventListener("click", (e) => {
@@ -442,8 +636,12 @@
         });
     }
     // Close quality menu on outside click
-    document.addEventListener("click", () => {
+    document.addEventListener("click", e => {
         if (qualityMenu) qualityMenu.style.display = "none";
+        if (!captionsSelector.contains(e.target)) {
+            captionsMenu.style.display = "none";
+            captionsBtn.setAttribute("aria-expanded", "false");
+        }
     });
 
     function waitForYTAPI(callback) {
@@ -493,7 +691,7 @@
 
     function onYTStateChange(event) {
         updatePlayPauseIcon();
-        if (ignoreEvents || !isHost()) return;
+        if (isApplyingRemote()) return;
         const state = event.data;
         if (state === YT.PlayerState.PLAYING) {
             send({ type: "play", current_time: ytPlayer.getCurrentTime() });
@@ -520,11 +718,18 @@
 
     // ---- WebSocket ----
     function connectWS() {
+        reconnectTimer = null;
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
         ws = new WebSocket(`${proto}//${location.host}/ws/${ROOM_CODE}`);
 
         ws.onopen = () => {
-            toast("Connected to room", "success");
+            toast(reconnectPending ? "Reconnected to room" : "Connected to room", "success");
+            reconnectPending = false;
+            if (reconnectStableTimer) clearTimeout(reconnectStableTimer);
+            reconnectStableTimer = setTimeout(() => {
+                reconnectAttempts = 0;
+                reconnectStableTimer = null;
+            }, 10000);
             // Tell server our display name and picture
             const alias = localStorage.getItem("golpo_alias");
             const name = alias || appData.dataset.userName || "Anonymous";
@@ -538,16 +743,32 @@
         };
 
         ws.onclose = (e) => {
+            if (reconnectStableTimer) {
+                clearTimeout(reconnectStableTimer);
+                reconnectStableTimer = null;
+            }
+            console.warn("Room WebSocket closed", {
+                room: ROOM_CODE,
+                code: e.code,
+                reason: e.reason,
+                wasClean: e.wasClean,
+            });
             if (e.code === 4004) {
                 toast("Room not found", "error");
                 setTimeout(() => window.location.href = "/", 2000);
                 return;
             }
-            toast("Disconnected. Reconnecting...", "error");
-            setTimeout(connectWS, 2000);
+            if (!reconnectPending) toast("Disconnected. Reconnecting...", "error");
+            reconnectPending = true;
+            if (reconnectTimer) return;
+            const baseDelay = Math.min(30000, 1000 * (2 ** reconnectAttempts));
+            const delay = Math.min(30000, Math.round(baseDelay * (0.8 + Math.random() * 0.4)));
+            reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+            console.info("Retrying room WebSocket", { room: ROOM_CODE, attempt: reconnectAttempts, delayMs: delay });
+            reconnectTimer = setTimeout(connectWS, delay);
         };
 
-        ws.onerror = () => {};
+        ws.onerror = () => console.warn("Room WebSocket transport error", { room: ROOM_CODE });
     }
 
     function send(msg) {
@@ -562,12 +783,14 @@
             case "sync":
                 userId = data.user_id;
                 hostId = data.host_id;
+                hostActionToken = data.host_action_token || "";
                 viewerCount.textContent = data.viewers;
                 updateHostUI();
                 updateHostName(data.host_name);
                 // If screen sharing is active and we're a viewer, skip video load
                 // and wait for WebRTC offer from host
                 if (data.screen_share_active && data.user_id !== data.host_id) {
+                    clearSubtitleTracks();
                     hideAllPlayers();
                     videoEmpty.style.display = "";
                     videoEmpty.querySelector("h3").textContent = "Waiting for screen share…";
@@ -578,7 +801,10 @@
                     loadVideo(data.hls_url, data.video_type);
                 } else if (data.video_url) {
                     loadVideo(data.video_url, data.video_type);
+                } else {
+                    clearSubtitleTracks();
                 }
+                setSubtitleTracks(data.subtitle_tracks || []);
                 if (data.playback_rate) {
                     playerSetRate(data.playback_rate);
                     rateSelect.value = data.playback_rate;
@@ -605,8 +831,24 @@
                 syncPlayback(data.current_time, null);
                 break;
 
+            case "sync_state": {
+                // Authoritative resync: snap every client to the sender's exact
+                // timestamp. While playing, add the one-way transit time measured
+                // from the sender's clock stamp so all viewers land together.
+                let targetTime = Number(data.current_time) || 0;
+                const sentAt = Number(data.sent_at) || 0;
+                if (data.is_playing && sentAt > 0) {
+                    const transit = Math.min(5, Math.max(0, (Date.now() - sentAt) / 1000));
+                    targetTime += transit;
+                }
+                // Guarded inside syncPlayback so the snap never re-emits events.
+                syncPlayback(targetTime, data.is_playing, true);
+                break;
+            }
+
             case "video_change":
                 loadVideo(data.video_url, data.video_type);
+                setSubtitleTracks(data.subtitle_tracks || []);
                 addChatEvent("changed the video");
                 break;
 
@@ -626,6 +868,7 @@
 
             case "host_update":
                 hostId = data.host_id;
+                if (!isHost()) hostActionToken = "";
                 updateHostUI();
                 updateHostName(data.host_name);
                 addChatEvent(`${escapeHtml(data.host_name)} is now the host`);
@@ -640,6 +883,7 @@
             case "vote_result":
                 hideVoteOverlay();
                 hostId = data.host_id;
+                if (!isHost()) hostActionToken = "";
                 updateHostUI();
                 updateHostName(data.host_name);
                 addChatEvent(`${escapeHtml(data.host_name)} was voted as the new host`);
@@ -662,8 +906,9 @@
                 if (data.hls_url) {
                     toast("Adaptive stream ready — switching to HD", "success");
                     const curTime = getPlayerTime();
-                    const wasPlaying = !isPlayerPaused();
+                    const wasPlaying = pendingNativePlay || !isPlayerPaused();
                     loadVideo(data.hls_url, "file");
+                    setSubtitleTracks(data.subtitle_tracks || []);
                     // Restore position after HLS loads
                     const waitReady = setInterval(() => {
                         if (activePlayer === "native" && videoPlayer.readyState >= 1) {
@@ -674,6 +919,15 @@
                     }, 200);
                     setTimeout(() => clearInterval(waitReady), 15000);
                 }
+                break;
+
+            case "subtitle_tracks":
+                setSubtitleTracks(data.subtitle_tracks || []);
+                break;
+
+            case "host_token":
+                hostActionToken = isHost() ? data.token || "" : "";
+                refreshCaptionsMenu();
                 break;
 
             case "error":
@@ -758,18 +1012,27 @@
         if (hostNameEl) hostNameEl.textContent = name || "Host";
     }
 
-    function syncPlayback(time, shouldPlay) {
+    function syncPlayback(time, shouldPlay, exact) {
         ignoreEvents = true;
+        isRemoteSync = true;
         const currentTime = getPlayerTime();
-        if (time !== undefined && time !== null && Math.abs(currentTime - time) > 0.5) {
+        // Exact syncs snap to the shared timestamp; ordinary updates keep a small
+        // tolerance so tiny drift does not trigger needless seeks.
+        const tolerance = exact ? 0.05 : 0.5;
+        if (time !== undefined && time !== null && Math.abs(currentTime - time) > tolerance) {
             playerSeekTo(time);
         }
-        if (shouldPlay === true && isPlayerPaused()) {
-            playerPlay();
-        } else if (shouldPlay === false && !isPlayerPaused()) {
-            playerPause();
+        if (shouldPlay === true) {
+            pendingNativePlay = true;
+            if (isPlayerPaused()) playerPlay();
+        } else if (shouldPlay === false) {
+            pendingNativePlay = false;
+            playbackGesture.style.display = "none";
+            if (!isPlayerPaused()) playerPause();
         }
-        setTimeout(() => { ignoreEvents = false; }, 200);
+        // Hold the guard long enough for slow HLS seeks to complete without the
+        // resulting 'seeked' event being mistaken for a local user action.
+        setTimeout(() => { ignoreEvents = false; isRemoteSync = false; }, exact ? 1500 : 250);
     }
 
     // ======================================================
@@ -825,6 +1088,7 @@
         if (activePlayer !== "youtube") {
             videoLoading.style.display = "none";
             showNativePlayer();
+            if (pendingNativePlay) playerPlay();
         }
     });
     videoPlayer.addEventListener("error", () => {
@@ -834,22 +1098,68 @@
         }
     });
 
+    videoPlayer.addEventListener("loadeddata", () => {
+        if (mediaFirstFrameLogged || !mediaLoadStartedAt || activePlayer === "youtube") return;
+        mediaFirstFrameLogged = true;
+        console.info("Video first frame ready", {
+            room: ROOM_CODE,
+            mode: currentHlsUrl ? "hls" : "file",
+            elapsedMs: Math.round(performance.now() - mediaLoadStartedAt),
+        });
+    });
+
+    videoPlayer.addEventListener("waiting", () => {
+        if (!mediaWaitingStartedAt) mediaWaitingStartedAt = performance.now();
+        const currentTime = videoPlayer.currentTime;
+        let bufferedSeconds = 0;
+        for (let index = 0; index < videoPlayer.buffered.length; index++) {
+            if (videoPlayer.buffered.start(index) <= currentTime && videoPlayer.buffered.end(index) >= currentTime) {
+                bufferedSeconds = Math.max(0, videoPlayer.buffered.end(index) - currentTime);
+                break;
+            }
+        }
+        console.warn("Video waiting for data", {
+            room: ROOM_CODE,
+            mode: currentHlsUrl ? "hls" : "file",
+            currentTime: Math.round(currentTime),
+            bufferedSeconds: Math.round(bufferedSeconds * 10) / 10,
+            readyState: videoPlayer.readyState,
+        });
+    });
+
+    videoPlayer.addEventListener("stalled", () => {
+        console.warn("Video network stalled", { room: ROOM_CODE, mode: currentHlsUrl ? "hls" : "file" });
+    });
+
+    videoPlayer.addEventListener("playing", () => {
+        playbackGesture.style.display = "none";
+        if (!mediaWaitingStartedAt) return;
+        console.info("Video resumed after waiting", {
+            room: ROOM_CODE,
+            waitMs: Math.round(performance.now() - mediaWaitingStartedAt),
+        });
+        mediaWaitingStartedAt = 0;
+    });
+
     videoPlayer.addEventListener("play", () => {
         updatePlayPauseIcon();
-        if (ignoreEvents || !isHost()) return;
+        if (isApplyingRemote()) return;
         send({ type: "play", current_time: videoPlayer.currentTime });
     });
 
     videoPlayer.addEventListener("pause", () => {
         updatePlayPauseIcon();
-        if (ignoreEvents || !isHost()) return;
+        if (isApplyingRemote()) return;
         send({ type: "pause", current_time: videoPlayer.currentTime });
     });
 
     videoPlayer.addEventListener("seeked", () => {
-        if (ignoreEvents || !isHost()) return;
+        if (isApplyingRemote()) return;
         send({ type: "seek", current_time: videoPlayer.currentTime });
     });
+
+    skipBackBtn.addEventListener("click", () => seekByOffset(-10));
+    skipForwardBtn.addEventListener("click", () => seekByOffset(10));
 
     videoPlayer.addEventListener("timeupdate", () => {
         if (isSeeking || activePlayer === "youtube") return;
@@ -870,9 +1180,8 @@
         }
     });
 
-    // ---- Custom Controls ----
+    // ---- Custom Controls (shared by everyone) ----
     playPauseBtn.addEventListener("click", () => {
-        if (!isHost()) { toast("Only the host can control playback", "error"); return; }
         if (isPlayerPaused()) playerPlay();
         else playerPause();
     });
@@ -885,7 +1194,6 @@
 
     // Progress bar seeking
     progressBar.addEventListener("mousedown", (e) => {
-        if (!isHost()) { toast("Only the host can seek", "error"); return; }
         isSeeking = true;
         seekFromEvent(e);
     });
@@ -939,11 +1247,41 @@
         send({ type: "rate_change", rate: rate });
     });
 
-    // Fullscreen (anyone)
+    // Fullscreen (anyone) — fullscreen the stage wrapper, never the raw <video>,
+    // so the custom controls, pop-ups and chat drawer stay visible.
+    function isStageFullscreen() {
+        return document.fullscreenElement === videoStage
+            || document.webkitFullscreenElement === videoStage;
+    }
+
+    // CSS is keyed off this class rather than `:fullscreen` / `:-webkit-full-screen`
+    // selector lists: the WebKit-prefixed pseudo-class is unknown to Firefox and
+    // would invalidate the whole rule there, dropping the entire layout.
+    function syncFullscreenClass() {
+        videoStage.classList.toggle("is-fullscreen", isStageFullscreen());
+    }
+
+    function requestStageFullscreen() {
+        if (isStageFullscreen()) {
+            syncFullscreenClass();
+            return Promise.resolve();
+        }
+        const request = videoStage.requestFullscreen || videoStage.webkitRequestFullscreen;
+        if (!request) return Promise.resolve();
+        try {
+            return Promise.resolve(request.call(videoStage)).then(syncFullscreenClass);
+        } catch {
+            return Promise.resolve();
+        }
+    }
+
     fullscreenBtn.addEventListener("click", () => {
-        const container = $("#videoContainer");
-        if (document.fullscreenElement) document.exitFullscreen();
-        else container.requestFullscreen().catch(() => {});
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen;
+            if (exit) exit.call(document);
+        } else {
+            requestStageFullscreen().catch(() => {});
+        }
     });
 
     // ---- Source tabs (room) ----
@@ -987,17 +1325,22 @@
     });
 
     async function uploadFile(file) {
+        if (!isHost() || !hostActionToken) {
+            toast("Only the host can upload videos", "error");
+            return;
+        }
+        const uploadStartedAt = performance.now();
         uploadProgress.style.display = "";
         uploadLabel.textContent = "Uploading…";
         uploadBarFill.style.width = "0%";
         uploadPercent.textContent = "0%";
 
-        const fd = new FormData();
-        fd.append("room_code", ROOM_CODE);
-        fd.append("file", file);
-
         const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/upload");
+        const uploadUrl = new URL("/api/upload-stream", location.origin);
+        uploadUrl.searchParams.set("room_code", ROOM_CODE);
+        uploadUrl.searchParams.set("filename", file.name);
+        xhr.open("POST", uploadUrl.toString());
+        xhr.setRequestHeader("X-Host-Action-Token", hostActionToken);
 
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) {
@@ -1008,8 +1351,17 @@
             }
         };
         xhr.onload = () => {
+            const uploadSeconds = Math.max(0.001, (performance.now() - uploadStartedAt) / 1000);
+            const uploadMbps = (file.size * 8 / uploadSeconds / 1000000).toFixed(2);
+            console.info("Video upload finished", {
+                room: ROOM_CODE,
+                bytes: file.size,
+                seconds: Math.round(uploadSeconds * 10) / 10,
+                averageMbps: uploadMbps,
+                status: xhr.status,
+            });
             if (xhr.status === 200) {
-                uploadLabel.textContent = "Complete!";
+                uploadLabel.textContent = `Uploaded in ${uploadSeconds.toFixed(1)}s`;
                 uploadBarFill.style.width = "100%";
                 uploadPercent.textContent = "100%";
             }
@@ -1017,7 +1369,6 @@
             if (xhr.status === 200) {
                 const data = JSON.parse(xhr.responseText);
                 loadVideo(data.video_url, "file");
-                send({ type: "video_change", video_url: data.video_url, video_type: "file" });
                 toast("Video uploaded! Transcoding for adaptive quality...", "success");
             } else {
                 try {
@@ -1030,10 +1381,11 @@
             setTimeout(() => { uploadProgress.style.display = "none"; }, 600);
         };
         xhr.onerror = () => {
+            console.warn("Video upload request failed", { room: ROOM_CODE, bytes: file.size });
             uploadProgress.style.display = "none";
             toast("Upload failed", "error");
         };
-        xhr.send(fd);
+        xhr.send(file);
     }
 
     // ---- Copy room code ----
@@ -1057,6 +1409,13 @@
         chatMessages.scrollTop = chatMessages.scrollHeight;
     });
 
+    chatInput.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            chatForm.requestSubmit();
+        }
+    });
+
     function addChatMessage(name, text, isMe) {
         const near = isMe || isNearBottom();
         const div = document.createElement("div");
@@ -1064,6 +1423,8 @@
         div.innerHTML = `<span class="chat-msg-name" style="${isMe ? 'color:var(--accent)' : ''}">${escapeHtml(name)}</span><span class="chat-msg-text">${escapeHtml(text)}</span>`;
         chatMessages.appendChild(div);
         if (near) chatMessages.scrollTop = chatMessages.scrollHeight;
+        mirrorToDrawer(div);
+        showEphemeralChat(name, text);
     }
 
     function addChatGif(name, url, isMe) {
@@ -1081,6 +1442,8 @@
         div.appendChild(img);
         chatMessages.appendChild(div);
         if (near) chatMessages.scrollTop = chatMessages.scrollHeight;
+        mirrorToDrawer(div);
+        showEphemeralChat(name, "sent a GIF");
     }
 
     function addChatEvent(text) {
@@ -1090,7 +1453,148 @@
         div.textContent = `• ${text}`;
         chatMessages.appendChild(div);
         if (near) chatMessages.scrollTop = chatMessages.scrollHeight;
+        mirrorToDrawer(div);
     }
+
+    // ======================================================
+    //  Fullscreen chat: ephemeral pop-ups + side drawer
+    // ======================================================
+
+    const MAX_EPHEMERAL_MESSAGES = 5;
+
+    function setDrawerOpen(open) {
+        fsChatDrawer.classList.toggle("open", open);
+        fsChatDrawer.classList.toggle("chat-open", open);
+        videoStage.classList.toggle("drawer-open", open);
+        fsChatToggleBtn.classList.toggle("active", open);
+        fsChatToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        fsChatDrawer.setAttribute("aria-hidden", open ? "false" : "true");
+        if (open) {
+            // Clear ephemeral pop-ups; the drawer now shows the full history.
+            fsChatPopups.innerHTML = "";
+            syncDrawerHistory();
+            fsChatMessages.scrollTop = fsChatMessages.scrollHeight;
+            fsChatInput.focus();
+        }
+    }
+
+    function isDrawerOpen() {
+        return fsChatDrawer.classList.contains("open");
+    }
+
+    function mirrorToDrawer(node) {
+        if (!fsChatMessages) return;
+        const clone = node.cloneNode(true);
+        if (clone.id) clone.removeAttribute("id");
+        clone.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+        fsChatMessages.appendChild(clone);
+        fsChatMessages.scrollTop = fsChatMessages.scrollHeight;
+    }
+
+    function syncDrawerHistory() {
+        if (!fsChatMessages) return;
+        fsChatMessages.innerHTML = "";
+        Array.from(chatMessages.children).forEach(child => {
+            const clone = child.cloneNode(true);
+            if (clone.id) clone.removeAttribute("id");
+            clone.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+            fsChatMessages.appendChild(clone);
+        });
+    }
+
+    function showEphemeralChat(name, text) {
+        if (!text || !isStageFullscreen() || isDrawerOpen()) return;
+        while (fsChatPopups.children.length >= MAX_EPHEMERAL_MESSAGES) {
+            fsChatPopups.firstElementChild.remove();
+        }
+        const card = document.createElement("div");
+        card.className = "fs-chat-pop";
+        const nameEl = document.createElement("span");
+        nameEl.className = "fs-chat-pop-name";
+        nameEl.textContent = name;
+        const textEl = document.createElement("span");
+        textEl.className = "fs-chat-pop-text";
+        textEl.textContent = text;
+        card.append(nameEl, textEl);
+        fsChatPopups.appendChild(card);
+        setTimeout(() => {
+            card.classList.add("leaving");
+            setTimeout(() => card.remove(), 350);
+        }, 3500);
+    }
+
+    // Entering fullscreen hides the drawer unless the user explicitly pressed the
+    // chat button to get there. The flag survives fullscreenchange/promise ordering.
+    let openDrawerAfterFullscreen = false;
+
+    fsChatToggleBtn.addEventListener("click", async () => {
+        if (!isStageFullscreen()) {
+            openDrawerAfterFullscreen = true;
+            await requestStageFullscreen();
+            if (isStageFullscreen()) {
+                // Belt-and-braces: make sure the drawer opens even if the
+                // fullscreenchange event ordering differs between browsers.
+                setDrawerOpen(true);
+            } else {
+                openDrawerAfterFullscreen = false; // fullscreen denied
+            }
+            return;
+        }
+        setDrawerOpen(!isDrawerOpen());
+    });
+
+    fsChatCloseBtn.addEventListener("click", () => setDrawerOpen(false));
+
+    function onFullscreenChange() {
+        const fs = isStageFullscreen();
+        syncFullscreenClass();
+        fullscreenBtn.classList.toggle("active", fs);
+        if (fs) {
+            // Drawer is hidden by default on fullscreen entry; only the chat
+            // button can request it. Pop-ups remain active while it stays closed.
+            setDrawerOpen(openDrawerAfterFullscreen);
+        } else {
+            setDrawerOpen(false);
+            fsChatPopups.innerHTML = "";
+        }
+        openDrawerAfterFullscreen = false;
+    }
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+
+    fsChatForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = fsChatInput.value.trim();
+        if (!text) return;
+        const nickname = nicknameInput.value.trim() || "Anonymous";
+        send({ type: "chat", text, nickname });
+        fsChatInput.value = "";
+    });
+
+    fsChatInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            fsChatForm.requestSubmit();
+        }
+    });
+
+    // ---- Sync button: broadcast the current timestamp + play state ----
+    syncBtn.addEventListener("click", () => {
+        const playing = !isPlayerPaused();
+        send({
+            type: "sync",
+            current_time: getPlayerTime(),
+            is_playing: playing,
+            sent_at: Date.now(),
+        });
+        syncBtn.classList.add("synced");
+        syncBtnLabel.textContent = "Synced";
+        if (syncConfirmTimer) clearTimeout(syncConfirmTimer);
+        syncConfirmTimer = setTimeout(() => {
+            syncBtn.classList.remove("synced");
+            syncBtnLabel.textContent = "Sync";
+        }, 1600);
+    });
 
     // ---- GIF Picker ----
     const gifBtn = $("#gifBtn");
@@ -1179,7 +1683,6 @@
             case " ":
             case "k":
                 e.preventDefault();
-                if (!isHost()) { toast("Only the host can control playback", "error"); return; }
                 if (isPlayerPaused()) playerPlay();
                 else playerPause();
                 break;
@@ -1190,14 +1693,10 @@
                 muteBtn.click();
                 break;
             case "ArrowLeft":
-                if (!isHost()) return;
-                playerSeekTo(Math.max(0, getPlayerTime() - 10));
-                send({ type: "seek", current_time: getPlayerTime() });
+                seekByOffset(-10);
                 break;
             case "ArrowRight":
-                if (!isHost()) return;
-                playerSeekTo(Math.min(getPlayerDuration() || 0, getPlayerTime() + 10));
-                send({ type: "seek", current_time: getPlayerTime() });
+                seekByOffset(10);
                 break;
         }
     });
@@ -2134,18 +2633,9 @@
     //  Mini-games (Drinking Game Bot)
     // ======================================================
 
-    const startGameBtn   = $("#startGameBtn");
     const minigameBanner = $("#minigameBanner");
     const minigameBannerText = $("#minigameBannerText");
     const stopGameBtn    = $("#stopGameBtn");
-
-    // Start a drinking game vote (host only)
-    if (startGameBtn) {
-        startGameBtn.addEventListener("click", () => {
-            if (!isHost()) { toast("Only the host can start a mini-game", "error"); return; }
-            send({ type: "minigame_start" });
-        });
-    }
 
     // Stop an active game (host only)
     if (stopGameBtn) {
@@ -2174,7 +2664,6 @@
                 break;
             case "game_stopped":
                 hideGameBanner();
-                if (data.cooldown && isHost()) startGameCooldown(data.cooldown);
                 break;
         }
     }
@@ -2287,25 +2776,6 @@
             minigameBanner.style.display = "none";
             minigameBannerText.textContent = "";
         }
-    }
-
-    let _gameCooldownInterval = null;
-    function startGameCooldown(seconds) {
-        if (!startGameBtn) return;
-        startGameBtn.disabled = true;
-        let remaining = seconds;
-        startGameBtn.textContent = remaining + "s";
-        _gameCooldownInterval = setInterval(() => {
-            remaining--;
-            if (remaining <= 0) {
-                clearInterval(_gameCooldownInterval);
-                _gameCooldownInterval = null;
-                startGameBtn.disabled = false;
-                startGameBtn.textContent = "🎲";
-            } else {
-                startGameBtn.textContent = remaining + "s";
-            }
-        }, 1000);
     }
 
     // ---- Init ----

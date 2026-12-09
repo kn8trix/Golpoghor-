@@ -132,7 +132,8 @@ server {
     listen 80;
     server_name your-domain.com;
 
-    client_max_body_size 2G;
+    client_max_body_size 15G;
+    client_body_timeout 300s;
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -142,6 +143,9 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_read_timeout 86400;
+        proxy_send_timeout 86400;
+        proxy_request_buffering off;
+        proxy_buffering off;
     }
 }
 ```

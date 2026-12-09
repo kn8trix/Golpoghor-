@@ -216,4 +216,6 @@ async def serve_media(request: Request, filename: str):
         return FileResponse(path, media_type="application/vnd.apple.mpegurl")
     if filename.endswith(".ts"):
         return FileResponse(path, media_type="video/MP2T")
+    if filename.endswith(".vtt"):
+        return FileResponse(path, media_type="text/vtt")
     return FileResponse(path)

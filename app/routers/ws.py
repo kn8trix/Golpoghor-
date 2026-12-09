@@ -1,6 +1,8 @@
 """WebSocket endpoint for real-time video sync."""
 
+import logging
 import time
+import secrets
 import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -25,6 +27,7 @@ from app.security import (
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 MAX_COUNTDOWN_MINUTES = 1440  # 24 hours max
 
@@ -50,6 +53,17 @@ def _user_list(room):
     ]
 
 
+def _assign_host(room, user_id):
+    room.host_id = user_id
+    room.host_action_token = secrets.token_urlsafe(32)
+
+
+async def _send_host_action_token(room, user_id):
+    websocket = room.connections.get(user_id)
+    if websocket:
+        await websocket.send_json({"type": "host_token", "token": room.host_action_token})
+
+
 async def _broadcast_user_list(room, code):
     """Send the current user list to everyone in the room."""
     await room_manager.broadcast(code, {
@@ -65,13 +79,14 @@ async def _start_vote(room, code):
     if room.viewer_count == 1:
         # Only one person left — auto-host
         new_host = next(iter(room.connections))
-        room.host_id = new_host
+        _assign_host(room, new_host)
         room.voting_active = False
         await room_manager.broadcast(code, {
             "type": "host_update",
             "host_id": new_host,
             "host_name": room.user_names.get(new_host, "Anonymous"),
         })
+        await _send_host_action_token(room, new_host)
         return
     room.voting_active = True
     room.votes = {}
@@ -105,7 +120,7 @@ async def _tally_votes(room, code):
     else:
         winner = next(iter(room.connections))
 
-    room.host_id = winner
+    _assign_host(room, winner)
     room.voting_active = False
     room.votes = {}
     await room_manager.broadcast(code, {
@@ -118,6 +133,7 @@ async def _tally_votes(room, code):
         "host_id": winner,
         "host_name": room.user_names.get(winner, "Anonymous"),
     })
+    await _send_host_action_token(room, winner)
 
 
 async def _check_vote_timeout(room, code):
@@ -143,14 +159,12 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
     # First person to join becomes host
     is_first = room.viewer_count == 1
     if not room.host_id or room.host_id not in room.connections:
-        room.host_id = user_id
+        _assign_host(room, user_id)
+    log.info("websocket connected room=%s user=%s host=%s viewers=%s", validated_code, user_id, user_id == room.host_id, room.viewer_count)
 
     # Send current state to the newly connected user
     # Estimate actual playback position if video is currently playing
-    estimated_time = room.state.current_time
-    if room.state.is_playing and room.state.video_url:
-        elapsed = time.time() - room.state.last_update
-        estimated_time += elapsed * room.state.playback_rate
+    estimated_time = room.state.authoritative_time()
 
     await websocket.send_json({
         "type": "sync",
@@ -166,6 +180,8 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
         "user_id": user_id,
         "host_id": room.host_id,
         "host_name": room.user_names.get(room.host_id, "Anonymous"),
+        "host_action_token": room.host_action_token if user_id == room.host_id else "",
+        "subtitle_tracks": room.state.subtitle_tracks,
     })
 
     # Notify others
@@ -204,40 +220,65 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
                     })
 
             elif msg_type == "play":
-                if user_id != room.host_id:
-                    await websocket.send_json({"type": "error", "message": "Only the host can control playback"})
-                    continue
-                room.state.is_playing = True
-                room.state.current_time = validate_current_time(data.get("current_time", 0))
-                room.state.last_update = time.time()
+                # Shared playback: any room member can control the room's playback state.
+                room.state.set_playback(True, validate_current_time(data.get("current_time", 0)))
                 await room_manager.broadcast(validated_code, {
                     "type": "play",
                     "current_time": room.state.current_time,
+                    "is_playing": True,
+                    "updated_at": room.state.last_update,
                     "user_id": user_id,
                 }, exclude_user=user_id)
 
             elif msg_type == "pause":
-                if user_id != room.host_id:
-                    await websocket.send_json({"type": "error", "message": "Only the host can control playback"})
-                    continue
-                room.state.is_playing = False
-                room.state.current_time = validate_current_time(data.get("current_time", 0))
-                room.state.last_update = time.time()
+                # Shared playback: any room member can control the room's playback state.
+                room.state.set_playback(False, validate_current_time(data.get("current_time", 0)))
                 await room_manager.broadcast(validated_code, {
                     "type": "pause",
                     "current_time": room.state.current_time,
+                    "is_playing": False,
+                    "updated_at": room.state.last_update,
                     "user_id": user_id,
                 }, exclude_user=user_id)
 
             elif msg_type == "seek":
-                if user_id != room.host_id:
-                    await websocket.send_json({"type": "error", "message": "Only the host can control playback"})
-                    continue
-                room.state.current_time = validate_current_time(data.get("current_time", 0))
-                room.state.last_update = time.time()
+                # Shared playback: any room member can seek the room.
+                room.state.set_playback(
+                    room.state.is_playing,
+                    validate_current_time(data.get("current_time", 0)),
+                )
                 await room_manager.broadcast(validated_code, {
                     "type": "seek",
                     "current_time": room.state.current_time,
+                    "is_playing": room.state.is_playing,
+                    "updated_at": room.state.last_update,
+                    "user_id": user_id,
+                }, exclude_user=user_id)
+
+            elif msg_type == "sync":
+                # Anyone can ask the room to snap to a single authoritative position.
+                # The sender's exact snapshot becomes the room state, then it is
+                # relayed to every other participant along with the sender's clock
+                # stamp so receivers can compensate for transit delay.
+                is_playing = bool(data.get("is_playing", room.state.is_playing))
+                if "current_time" in data:
+                    room.state.set_playback(
+                        is_playing, validate_current_time(data.get("current_time", 0))
+                    )
+                else:
+                    room.state.is_playing = is_playing
+                    room.state.last_update = time.time()
+                sent_at = data.get("sent_at")
+                try:
+                    sent_at = float(sent_at)
+                except (TypeError, ValueError):
+                    sent_at = 0.0
+                await room_manager.broadcast(validated_code, {
+                    "type": "sync_state",
+                    "is_playing": room.state.is_playing,
+                    "current_time": room.state.current_time,
+                    "sent_at": sent_at,
+                    "updated_at": room.state.last_update,
                     "user_id": user_id,
                 }, exclude_user=user_id)
 
@@ -262,6 +303,7 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
                 room.state.video_url = video_url
                 room.state.video_type = video_type
                 room.state.hls_url = ""
+                room.state.subtitle_tracks = []
                 room.state.is_playing = False
                 room.state.current_time = 0.0
                 room.state.last_update = time.time()
@@ -269,6 +311,7 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
                     "type": "video_change",
                     "video_url": room.state.video_url,
                     "video_type": room.state.video_type,
+                    "subtitle_tracks": room.state.subtitle_tracks,
                     "user_id": user_id,
                 }, exclude_user=user_id)
 
@@ -301,12 +344,14 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
                     "video_type": room.state.video_type,
                     "hls_url": room.state.hls_url,
                     "is_playing": room.state.is_playing,
-                    "current_time": room.state.current_time,
+                    "current_time": room.state.authoritative_time(),
                     "playback_rate": room.state.playback_rate,
                     "viewers": room.viewer_count,
                     "user_id": user_id,
                     "host_id": room.host_id,
                     "host_name": room.user_names.get(room.host_id, "Anonymous"),
+                    "host_action_token": room.host_action_token if user_id == room.host_id else "",
+                    "subtitle_tracks": room.state.subtitle_tracks,
                     "countdown_end": room.state.countdown_end,
                 })
 
@@ -500,10 +545,13 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
                     "user_id": user_id,
                 }, exclude_user=user_id)
 
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as error:
+        log.info(
+            "websocket closed room=%s user=%s code=%s reason=%s",
+            validated_code, user_id, error.code, error.reason,
+        )
     except Exception:
-        pass
+        log.exception("websocket handler failed room=%s user=%s", validated_code, user_id)
     finally:
         chat_rate_limiter.cleanup(user_id)
         room.user_names.pop(user_id, None)
@@ -511,10 +559,16 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
         # Remove vote if they were voting
         room.votes.pop(user_id, None)
         was_host = user_id == room.host_id
-        room_deleted = room_manager.disconnect(validated_code, user_id)
-        if room_deleted:
+        room_empty = room_manager.disconnect(validated_code, user_id)
+        log.info(
+            "websocket disconnected room=%s user=%s was_host=%s viewers=%s room_empty=%s",
+            validated_code, user_id, was_host, room.viewer_count, room_empty,
+        )
+        if room_empty:
+            room.host_id = ""
+            room.host_action_token = ""
             cleanup_game_state(validated_code)
-        if not room_deleted:
+        if not room_empty:
             # Broadcast media_stop for this user so peers clean up
             await room_manager.broadcast(validated_code, {
                 "type": "media_stop",
@@ -528,6 +582,7 @@ async def websocket_endpoint(websocket: WebSocket, room_code: str):
             await _broadcast_user_list(room, validated_code)
             if was_host:
                 room.host_id = ""
+                room.host_action_token = ""
                 await _start_vote(room, validated_code)
             elif room.voting_active:
                 # Recheck if all remaining users have voted

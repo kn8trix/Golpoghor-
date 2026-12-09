@@ -1,5 +1,6 @@
 """In-memory room management for Golpoghor."""
 
+import logging
 import secrets
 import string
 import time
@@ -10,7 +11,9 @@ from fastapi import WebSocket
 
 from app.config import ROOM_CODE_LENGTH, ROOM_EXPIRY_HOURS
 
+log = logging.getLogger(__name__)
 VOTE_TIMEOUT_SECONDS = 30
+RECONNECT_GRACE_SECONDS = 120
 
 
 @dataclass
@@ -25,6 +28,20 @@ class RoomState:
     playback_rate: float = 1.0
     screen_share_active: bool = False
     countdown_end: float = 0.0  # Unix timestamp when countdown finishes (0 = no countdown)
+    subtitle_tracks: list[dict[str, str]] = field(default_factory=list)
+
+    def set_playback(self, is_playing: bool, current_time: float) -> None:
+        """Store an authoritative playback state update and stamp it with the server clock."""
+        self.is_playing = is_playing
+        self.current_time = current_time
+        self.last_update = time.time()
+
+    def authoritative_time(self) -> float:
+        """Playback position right now, accounting for elapsed playback since the last update."""
+        current = self.current_time
+        if self.is_playing and self.video_url:
+            current += max(0.0, time.time() - self.last_update) * self.playback_rate
+        return current
 
 
 @dataclass
@@ -36,6 +53,8 @@ class Room:
     state: RoomState = field(default_factory=RoomState)
     connections: dict[str, WebSocket] = field(default_factory=dict)
     host_id: str = ""
+    host_action_token: str = ""
+    empty_since: float = 0.0
     user_names: dict[str, str] = field(default_factory=dict)
     user_pictures: dict[str, str] = field(default_factory=dict)  # user_id -> picture URL
     # Voting state
@@ -49,6 +68,9 @@ class Room:
 
     def is_expired(self) -> bool:
         return (time.time() - self.created_at) > (ROOM_EXPIRY_HOURS * 3600)
+
+    def reconnect_grace_expired(self) -> bool:
+        return bool(self.empty_since) and time.monotonic() - self.empty_since >= RECONNECT_GRACE_SECONDS
 
 
 class RoomManager:
@@ -74,6 +96,11 @@ class RoomManager:
     def get_room(self, code: str) -> Optional[Room]:
         room = self._rooms.get(code.upper())
         if room and room.is_expired():
+            log.info("room removed room=%s reason=age_expired", room.code)
+            self.delete_room(code)
+            return None
+        if room and room.reconnect_grace_expired():
+            log.info("room removed room=%s reason=reconnect_grace_expired", room.code)
             self.delete_room(code)
             return None
         return room
@@ -100,15 +127,19 @@ class RoomManager:
             return None
         await websocket.accept()
         room.connections[user_id] = websocket
+        room.empty_since = 0.0
         return room
 
     def disconnect(self, code: str, user_id: str) -> bool:
-        """Remove user from room. Returns True if room was deleted (0 viewers)."""
+        """Remove user from room. Returns True when the room becomes empty."""
         room = self._rooms.get(code.upper())
         if room:
             room.connections.pop(user_id, None)
             if room.viewer_count == 0:
-                self.delete_room(code)
+                room.empty_since = time.monotonic()
+                room.voting_active = False
+                room.votes.clear()
+                log.info("room empty room=%s reconnect_grace_seconds=%s", room.code, RECONNECT_GRACE_SECONDS)
                 return True
         return False
 
@@ -122,15 +153,18 @@ class RoomManager:
                 continue
             try:
                 await ws.send_json(message)
-            except Exception:
+            except Exception as error:
+                log.warning("websocket send failed room=%s user=%s error=%s", code, uid, error)
                 dead.append(uid)
         for uid in dead:
             room.connections.pop(uid, None)
 
     def _cleanup_expired(self) -> None:
-        expired = [c for c, r in self._rooms.items() if r.is_expired()]
-        for c in expired:
-            del self._rooms[c]
+        for code, room in list(self._rooms.items()):
+            if room.is_expired() or room.reconnect_grace_expired():
+                reason = "age_expired" if room.is_expired() else "reconnect_grace_expired"
+                log.info("room removed room=%s reason=%s", room.code, reason)
+                del self._rooms[code]
 
 
 room_manager = RoomManager()

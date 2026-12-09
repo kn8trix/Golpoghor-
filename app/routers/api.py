@@ -1,12 +1,15 @@
 """API routes for room and media management."""
 
 import os
+import logging
+import secrets
 import time
 import uuid
+from pathlib import Path
 
 import aiofiles
 import httpx
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Header
 from pydantic import BaseModel
 
 from app.config import MEDIA_DIR, MAX_UPLOAD_SIZE, GIPHY_API_KEY
@@ -19,10 +22,14 @@ from app.security import (
     validate_room_code,
     validate_video_url,
     validate_magic_bytes,
+    convert_subtitle_to_vtt,
 )
 from app.transcode import start_transcode, get_job
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
+MAX_SUBTITLE_SIZE = 1024 * 1024
+MAX_SUBTITLE_TRACKS = 10
 
 
 def _require_auth(request: Request) -> dict:
@@ -30,6 +37,25 @@ def _require_auth(request: Request) -> dict:
     if not user:
         raise HTTPException(401, "Not authenticated")
     return user
+
+
+def _require_room_host(room, host_token: str) -> None:
+    if (
+        not room.host_id
+        or room.host_id not in room.connections
+        or not host_token.isascii()
+        or not secrets.compare_digest(room.host_action_token, host_token)
+    ):
+        raise HTTPException(403, "Only the current host can perform this action")
+
+
+def _resolve_upload_extension(header: bytes, extension: str) -> str | None:
+    if validate_magic_bytes(header, extension):
+        return extension
+    detected = detect_media_format(header)
+    if detected and f".{detected}" in ALLOWED_UPLOAD_EXTENSIONS:
+        return f".{detected}"
+    return None
 
 
 # --------------- Rate limiter for room-code lookups ---------------
@@ -118,7 +144,8 @@ async def get_room(request: Request, code: str):
         video_url=room.state.video_url,
         video_type=room.state.video_type,
         is_playing=room.state.is_playing,
-        current_time=room.state.current_time,
+        # Project the elapsed playback time so polling clients stay in sync.
+        current_time=room.state.authoritative_time(),
     )
 
 
@@ -175,7 +202,13 @@ async def giphy_search(request: Request, q: str = "", limit: int = 20):
 # --------------- Media Upload ---------------
 
 @router.post("/upload")
-async def upload_video(request: Request, room_code: str = Form(...), file: UploadFile = File(...)):
+async def upload_video(
+    request: Request,
+    room_code: str = Form(...),
+    file: UploadFile = File(...),
+    host_token: str = Header(..., alias="X-Host-Action-Token"),
+):
+    upload_started = time.monotonic()
     _require_auth(request)
 
     validated_code = validate_room_code(room_code)
@@ -184,6 +217,7 @@ async def upload_video(request: Request, room_code: str = Form(...), file: Uploa
     room = room_manager.get_room(validated_code)
     if not room:
         raise HTTPException(404, "Room not found")
+    _require_room_host(room, host_token)
 
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in ALLOWED_UPLOAD_EXTENSIONS:
@@ -227,12 +261,35 @@ async def upload_video(request: Request, room_code: str = Form(...), file: Uploa
         dest.unlink(missing_ok=True)
         raise HTTPException(413, f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024 ** 3)} GB.")
 
+    if room_manager.get_room(validated_code) is not room:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(404, "Room expired during upload")
+    try:
+        _require_room_host(room, host_token)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+
+    log.info(
+        "media upload stored room=%s file=%s bytes=%s storage_seconds=%.3f",
+        validated_code, safe_name, total_size, time.monotonic() - upload_started,
+    )
+
     video_url = f"/media/{safe_name}"
     room.state.video_url = video_url
     room.state.video_type = "file"
     room.state.hls_url = ""  # Reset until transcoding finishes
+    room.state.subtitle_tracks = []
     room.state.is_playing = False
     room.state.current_time = 0.0
+    room.state.last_update = time.time()
+    await room_manager.broadcast(validated_code, {
+        "type": "video_change",
+        "video_url": video_url,
+        "video_type": "file",
+        "subtitle_tracks": [],
+        "user_id": room.host_id,
+    }, exclude_user=room.host_id)
 
     # Kick off background HLS transcoding
     start_transcode(safe_name, validated_code, notify=_on_hls_ready)
@@ -240,16 +297,173 @@ async def upload_video(request: Request, room_code: str = Form(...), file: Uploa
     return {"video_url": video_url, "filename": safe_name}
 
 
-async def _on_hls_ready(hls_url: str, room_code: str):
+async def _on_hls_ready(
+    hls_url: str,
+    room_code: str,
+    filename: str,
+    embedded_tracks: list[dict[str, str]],
+):
     """Called when HLS transcoding completes — update room and notify clients."""
     room = room_manager.get_room(room_code)
-    if not room:
+    if not room or room.state.video_url != f"/media/{filename}" or room.state.video_type != "file":
         return
     room.state.hls_url = hls_url
+    sidecar_tracks = [track for track in room.state.subtitle_tracks if track.get("kind") == "sidecar"]
+    room.state.subtitle_tracks = sidecar_tracks + embedded_tracks
     await room_manager.broadcast(room_code, {
         "type": "hls_ready",
         "hls_url": hls_url,
+        "subtitle_tracks": room.state.subtitle_tracks,
     })
+
+
+@router.post("/subtitles")
+async def upload_subtitles(
+    request: Request,
+    room_code: str,
+    filename: str,
+    host_token: str = Header(..., alias="X-Host-Action-Token"),
+):
+    _require_auth(request)
+
+    validated_code = validate_room_code(room_code)
+    if not validated_code:
+        raise HTTPException(400, "Invalid room code format")
+    room = room_manager.get_room(validated_code)
+    if not room:
+        raise HTTPException(404, "Room not found")
+    _require_room_host(room, host_token)
+    if room.state.video_type != "file" or not room.state.video_url:
+        raise HTTPException(409, "Subtitles can only be added to an uploaded video")
+    video_url = room.state.video_url
+
+    extension = Path(filename).suffix.lower()
+    if extension not in {".vtt", ".srt"}:
+        raise HTTPException(400, "Subtitle files must be .vtt or .srt")
+    content_length = request.headers.get("content-length", "")
+    if content_length.isdecimal() and int(content_length) > MAX_SUBTITLE_SIZE:
+        raise HTTPException(413, "Subtitle file exceeds the 1 MB limit")
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAX_SUBTITLE_SIZE:
+            raise HTTPException(413, "Subtitle file exceeds the 1 MB limit")
+    vtt_content = convert_subtitle_to_vtt(bytes(content), extension)
+    if vtt_content is None:
+        raise HTTPException(400, "Subtitle file is invalid or could not be decoded as UTF-8")
+    if room_manager.get_room(validated_code) is not room or room.state.video_url != video_url:
+        raise HTTPException(409, "Video changed while subtitles were uploading")
+    _require_room_host(room, host_token)
+    if sum(track.get("kind") == "sidecar" for track in room.state.subtitle_tracks) >= MAX_SUBTITLE_TRACKS:
+        raise HTTPException(413, "A room can have at most 10 uploaded subtitle tracks")
+
+    subtitle_dir = MEDIA_DIR / "subtitles"
+    subtitle_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = f"{uuid.uuid4().hex}.vtt"
+    async with aiofiles.open(subtitle_dir / safe_name, "w", encoding="utf-8") as out:
+        await out.write(vtt_content)
+
+    track = {
+        "id": safe_name,
+        "label": sanitize_text(Path(filename).stem, 80) or "Subtitles",
+        "language": "und",
+        "src": f"/media/subtitles/{safe_name}",
+        "kind": "sidecar",
+    }
+    room.state.subtitle_tracks.append(track)
+    await room_manager.broadcast(validated_code, {
+        "type": "subtitle_tracks",
+        "subtitle_tracks": room.state.subtitle_tracks,
+    })
+    return {"track": track}
+
+
+@router.post("/upload-stream")
+async def upload_video_stream(
+    request: Request,
+    room_code: str,
+    filename: str,
+    host_token: str = Header(..., alias="X-Host-Action-Token"),
+):
+    """Stream a room upload directly to media storage without multipart temp-spooling."""
+    upload_started = time.monotonic()
+    _require_auth(request)
+
+    validated_code = validate_room_code(room_code)
+    if not validated_code:
+        raise HTTPException(400, "Invalid room code format")
+    room = room_manager.get_room(validated_code)
+    if not room:
+        raise HTTPException(404, "Room not found")
+    _require_room_host(room, host_token)
+
+    extension = Path(filename).suffix.lower()
+    if extension not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise HTTPException(400, "Unsupported video or audio file type")
+    content_length = request.headers.get("content-length", "")
+    if content_length.isdecimal() and int(content_length) > MAX_UPLOAD_SIZE:
+        raise HTTPException(413, f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024 ** 3)} GB.")
+
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4().hex
+    temp_path = MEDIA_DIR / f".{file_id}.uploading"
+    total_size = 0
+    header = bytearray()
+    actual_extension = ""
+    try:
+        async with aiofiles.open(temp_path, "wb") as out:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total_size += len(chunk)
+                if total_size > MAX_UPLOAD_SIZE:
+                    raise HTTPException(
+                        413,
+                        f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024 ** 3)} GB.",
+                    )
+                if len(header) < 64 * 1024:
+                    header.extend(chunk[:64 * 1024 - len(header)])
+                    if len(header) == 64 * 1024:
+                        actual_extension = _resolve_upload_extension(bytes(header), extension) or ""
+                        if not actual_extension:
+                            raise HTTPException(400, "File content does not match a supported media format")
+                await out.write(chunk)
+
+        if not actual_extension:
+            actual_extension = _resolve_upload_extension(bytes(header), extension) or ""
+        if not actual_extension:
+            raise HTTPException(400, "File content does not match a supported media format")
+        if room_manager.get_room(validated_code) is not room:
+            raise HTTPException(404, "Room expired during upload")
+        _require_room_host(room, host_token)
+
+        safe_name = f"{file_id}{actual_extension}"
+        dest = MEDIA_DIR / safe_name
+        os.replace(temp_path, dest)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    video_url = f"/media/{safe_name}"
+    room.state.video_url = video_url
+    room.state.video_type = "file"
+    room.state.hls_url = ""
+    room.state.subtitle_tracks = []
+    room.state.is_playing = False
+    room.state.current_time = 0.0
+    room.state.last_update = time.time()
+    await room_manager.broadcast(validated_code, {
+        "type": "video_change",
+        "video_url": video_url,
+        "video_type": "file",
+        "subtitle_tracks": [],
+        "user_id": room.host_id,
+    }, exclude_user=room.host_id)
+    start_transcode(safe_name, validated_code, notify=_on_hls_ready)
+    log.info(
+        "streamed media upload room=%s file=%s bytes=%s elapsed_seconds=%.3f",
+        validated_code, safe_name, total_size, time.monotonic() - upload_started,
+    )
+    return {"video_url": video_url, "filename": safe_name}
 
 
 @router.get("/transcode/{filename}")
