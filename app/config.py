@@ -7,7 +7,8 @@ load_dotenv(override=True)
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 TEMPLATES_DIR = BASE_DIR / "templates"
-MEDIA_DIR = BASE_DIR / "media"
+# Overridable so containers can keep uploads/HLS output on a mounted volume.
+MEDIA_DIR = Path(os.getenv("MEDIA_DIR", str(BASE_DIR / "media")))
 
 # Max upload size: 15 GB
 MAX_UPLOAD_SIZE = 15 * 1024 * 1024 * 1024

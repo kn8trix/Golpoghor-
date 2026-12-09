@@ -1,0 +1,21 @@
+services:
+  golpoghor:
+    build: .
+    image: golpoghor:latest
+    restart: unless-stopped
+    # Copy .env.example to .env and set SESSION_SECRET / BASE_URL first.
+    env_file:
+      - .env
+    environment:
+      PORT: "8000"
+      USERS_DB_PATH: /app/data/users.db
+      MEDIA_DIR: /app/data/media
+    ports:
+      - "8000:8000"
+    volumes:
+      # Accounts (SQLite) + uploaded media + generated HLS segments.
+      - golpoghor-data:/app/data
+    # Run exactly one container: rooms are in-memory and SQLite is local.
+
+volumes:
+  golpoghor-data:
